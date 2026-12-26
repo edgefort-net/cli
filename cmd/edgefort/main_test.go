@@ -2,12 +2,18 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
+	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, p, body string) {
@@ -146,5 +152,46 @@ func TestCheckUploads(t *testing.T) {
 		if checkUploads(asked, len(bad), at(bad)) == nil {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+}
+
+// TestUploadStall: an upload may take longer than the stall limit as long as it moves, and is given up when it stands.
+func TestUploadStall(t *testing.T) {
+	old := stallAfter
+	stallAfter = 700 * time.Millisecond
+	defer func() { stallAfter = old }()
+	free := make(chan struct{})
+	got := int64(0)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stand" {
+			<-free
+			return
+		}
+		for {
+			n, err := io.CopyN(io.Discard, r.Body, 512<<10)
+			got += n
+			if err != nil {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	defer close(free)
+	d := &deployer{files: &http.Client{}}
+	body := bytes.Repeat([]byte("x"), 32<<20)
+	put := func(p string) (int, error) {
+		status, _, err := d.put(context.Background(), io.NopCloser(bytes.NewReader(body)), int64(len(body)), srv.URL+p+"?X-Amz-Signature=abc", nil)
+		return status, err
+	}
+	start := time.Now()
+	if status, err := put("/slow"); err != nil || status != 200 || got != int64(len(body)) {
+		t.Fatalf("slow upload: %d, %v, %d bytes", status, err, got)
+	}
+	if took := time.Since(start); took < 2*stallAfter {
+		t.Fatalf("the slow upload took only %s, so it shows nothing", took)
+	}
+	if _, err := put("/stand"); err == nil || !strings.Contains(err.Error(), "stood still") || strings.Contains(err.Error(), "abc") {
+		t.Fatalf("standing upload: %v", err)
 	}
 }

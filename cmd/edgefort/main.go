@@ -119,8 +119,9 @@ func deployCmd(ctx context.Context, args []string) int {
 		return 2
 	}
 	// no redirects: the token goes only where it was meant to
-	hc := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	d := &deployer{api: api, token: token, quiet: *quiet || *asJSON, http: hc}
+	stay := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	d := &deployer{api: api, token: token, quiet: *quiet || *asJSON, http: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: stay},
+		files: &http.Client{CheckRedirect: stay}}
 	res, err := d.run(ctx, src, *site)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "edgefort: "+err.Error())
@@ -150,7 +151,8 @@ type result struct {
 type deployer struct {
 	api, token string
 	quiet      bool
-	http       *http.Client
+	http       *http.Client // the app
+	files      *http.Client // the uploads: no limit on the whole, see stallAfter
 	warned     bool
 }
 
@@ -365,6 +367,48 @@ func apiErr(status int, raw []byte) error {
 	return fmt.Errorf("the app answered %d: %s", status, s)
 }
 
+// stallAfter is how long an upload may stand still before it is given up. The whole upload has no limit: a big file on a
+// slow line takes as long as it takes.
+var stallAfter = 2 * time.Minute
+
+// moving is an upload's body; every piece taken from it puts the stall timer back.
+type moving struct {
+	io.ReadCloser
+	timer *time.Timer
+}
+
+func (m moving) Read(p []byte) (int, error) {
+	m.timer.Reset(stallAfter)
+	return m.ReadCloser.Read(p)
+}
+
+// put sends one file once; the answer's body is cut to what an error message needs.
+func (d *deployer) put(ctx context.Context, rc io.ReadCloser, size int64, url string, headers map[string]string) (int, string, error) {
+	stalled := fmt.Errorf("the upload stood still for %s", stallAfter)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	timer := time.AfterFunc(stallAfter, func() { stop(stalled) })
+	defer timer.Stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, moving{rc, timer})
+	if err != nil {
+		return 0, "", err
+	}
+	req.ContentLength = size
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := d.files.Do(req)
+	if err != nil {
+		if context.Cause(ctx) == stalled {
+			err = stalled
+		}
+		return 0, "", redact(err)
+	}
+	defer resp.Body.Close()
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	return resp.StatusCode, strings.TrimSpace(string(msg)), nil
+}
+
 // upload puts one file to its presigned address, three tries.
 func (d *deployer) upload(ctx context.Context, f *file, url string, headers map[string]string) error {
 	if err := secureURL(url); err != nil {
@@ -381,28 +425,17 @@ func (d *deployer) upload(ctx context.Context, f *file, url string, headers map[
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, rc)
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		req.ContentLength = f.Size
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		resp, err := d.http.Do(req)
+		status, msg, err := d.put(ctx, rc, f.Size, url, headers)
 		rc.Close()
 		if err != nil {
-			last = redact(err)
+			last = err
 			continue
 		}
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if status >= 200 && status < 300 {
 			return nil
 		}
-		last = fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-		if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+		last = fmt.Errorf("status %d: %s", status, msg)
+		if status < 500 && status != http.StatusTooManyRequests {
 			break
 		}
 	}
