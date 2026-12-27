@@ -39,6 +39,8 @@ type env struct {
 	json     bool
 	profile  string
 	color    bool
+	live     *live // what ef is waiting for, on a terminal
+	term     bool  // out is a terminal
 }
 
 func (e *env) say(format string, a ...any) { fmt.Fprintln(e.err, clean(fmt.Sprintf(format, a...))) }
@@ -121,11 +123,14 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	e := &env{Context: ctx, out: os.Stdout, err: os.Stderr, in: os.Stdin, color: colorful(os.Stdout)}
+	e := &env{Context: ctx, out: os.Stdout, err: os.Stderr, in: os.Stdin, color: colorful(os.Stdout), term: terminal(os.Stdout), live: newLive(os.Stderr)}
+	if e.live != nil {
+		e.err = e.live
+	}
 	os.Exit(e.main(os.Args[1:]))
 }
 
-// main runs one command line and returns the exit code: 0 done, 1 it failed, 2 the command line is wrong.
+// main runs one command line and returns the exit code: 0 done, 1 it failed, 2 the command line is wrong, 130 stopped.
 func (e *env) main(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(e.err, usage())
@@ -170,7 +175,14 @@ func (e *env) main(args []string) int {
 		e.say("ef: %s\n\n%s", count(c, len(args)), strings.TrimSpace(c.usage()))
 		return 2
 	}
+	if e.json {
+		e.live = nil
+	}
 	if err := c.Run(e, args, opts); err != nil {
+		if errors.Is(e.Err(), context.Canceled) { // Ctrl-C
+			e.say("ef: stopped")
+			return 130
+		}
 		e.say("ef: %s", err)
 		var wrong errUsage
 		if errors.As(err, &wrong) {

@@ -37,6 +37,8 @@ Options:
   --profile NAME    keep this login under a name of its own, for a second organization`},
 	{Name: "logout", Short: "sign out on this computer, and disconnect it in Edgefort", Run: logoutRun},
 	{Name: "account", Short: "show your organization, what ef may do, and what is used of the plan", Run: accountRun},
+	{Name: "uninstall", Short: "remove ef from this computer, and disconnect its logins", Run: uninstallRun,
+		Help: "Your sites, monitors and everything else in Edgefort stay as they are."},
 	{Name: "version", Short: "print the version", Run: func(e *env, _ []string, _ any) error { e.print("ef %s", version); return nil }},
 }
 
@@ -278,7 +280,7 @@ func loginRun(e *env, _ []string, opts any) error {
 	if old != nil {
 		revoke(e, old) // the same computer is not listed twice
 	}
-	c := &client{app: app, token: l.Access, login: l, http: appHTTP(), err: e.err}
+	c := &client{app: app, token: l.Access, login: l, http: appHTTP(), err: e.err, live: e.live}
 	var acc account
 	if _, err := c.get(e, "/api/v1/account", nil, &acc); err != nil {
 		return fmt.Errorf("you are signed in, but your account could not be read: %w", err)
@@ -400,6 +402,7 @@ func loginByBrowser(ctx context.Context, e *env, app string, ask url.Values, ver
 	} else {
 		e.say("Your browser opens to sign you in. If it does not, open this address:\n\n%s\n", addr)
 	}
+	defer e.live.during("Waiting for your answer in the browser")()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()

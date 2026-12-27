@@ -423,7 +423,85 @@ func TestStop(t *testing.T) {
 	defer func(open func(string) error) { openBrowser = open }(openBrowser)
 	openBrowser = func(string) error { stop(); return nil }
 	start := time.Now()
-	if code := (&env{Context: ctx, out: io.Discard, err: io.Discard, in: strings.NewReader("")}).main([]string{"login"}); code != 1 || time.Since(start) > 5*time.Second {
+	if code := (&env{Context: ctx, out: io.Discard, err: io.Discard, in: strings.NewReader("")}).main([]string{"login"}); code != 130 || time.Since(start) > 5*time.Second {
 		t.Error(code, time.Since(start))
+	}
+}
+
+// TestLive: the line shows only what takes a while, goes away before other text, and leaves nothing behind.
+func TestLive(t *testing.T) {
+	var b bytes.Buffer
+	l := &live{w: &b}
+	l.during("Quick")()
+	if b.Len() != 0 {
+		t.Errorf("%q", b.String())
+	}
+	n := 0
+	stop := l.wait(func() string { n++; return fmt.Sprintf("Sending %d", n) }, true)
+	l.wait(func() string { return "Asking" }, false)() // what is known already says more
+	time.Sleep(showAfter + 250*time.Millisecond)
+	fmt.Fprintln(l, "a line")
+	stop()
+	stop()
+	got := b.String()
+	if !strings.Contains(got, " Sending 1\x1b[K") || strings.Contains(got, "Asking") || !strings.Contains(got, "\r\x1b[Ka line\n") || len(l.texts) != 0 {
+		t.Errorf("%q", got)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if b.String() != got {
+		t.Error("it goes on after its end")
+	}
+	var none *live
+	none.during("x")()
+}
+
+// TestUninstall: everything the installer and the logins left goes, and nothing else.
+func TestUninstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links and profiles are for the others")
+	}
+	a := signedIn(t)
+	home, _ := filepath.EvalSymlinks(os.Getenv("HOME"))
+	t.Setenv("ZDOTDIR", "")
+	bin, local := filepath.Join(home, ".edgefort", "bin"), filepath.Join(home, ".local", "bin")
+	exe := filepath.Join(bin, "ef")
+	write(t, exe, "program")
+	write(t, filepath.Join(local, "other"), "x")
+	write(t, filepath.Join(home, "tools", "ef"), "another program")
+	t.Setenv("PATH", local+string(os.PathListSeparator)+filepath.Join(home, "tools"))
+	for from, to := range map[string]string{filepath.Join(bin, "edgefort"): "ef", filepath.Join(local, "ef"): exe} {
+		if err := os.Symlink(to, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := "export PATH=\"" + bin + ":$PATH\" " + installMark + "\n"
+	write(t, filepath.Join(home, "dotfiles", "zshrc"), "alias a=b\n\n"+line+"# ef, the command line for Edgefort is good\nlast")
+	if err := os.Symlink(filepath.Join(home, "dotfiles", "zshrc"), filepath.Join(home, ".zshrc")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, ".bashrc"), "export X=1\n")
+	write(t, filepath.Join(home, ".config", "fish", "conf.d", "edgefort.fish"), "\nfish_add_path \"x\" "+installMark+"\n")
+	defer func(f func() (string, error)) { self = f }(self)
+	self = func() (string, error) { return filepath.Join(local, "ef"), nil }
+
+	code, _, says := ef(t, "", "uninstall")
+	if code != 0 || says != "ef is removed from this computer. Your sites and monitors stay as they are.\n" {
+		t.Fatal(code, says)
+	}
+	if !strings.Contains(strings.Join(a.asked, "\n"), "revoke refresh-1") {
+		t.Error("the login stays connected")
+	}
+	for _, p := range []string{".edgefort", ".local/bin/ef", ".config/fish/conf.d/edgefort.fish"} {
+		if _, err := os.Lstat(filepath.Join(home, p)); err == nil {
+			t.Errorf("%s is still there", p)
+		}
+	}
+	for p, want := range map[string]string{".zshrc": "alias a=b\n# ef, the command line for Edgefort is good\nlast", ".bashrc": "export X=1\n", "tools/ef": "another program", ".local/bin/other": "x"} {
+		if got, _ := os.ReadFile(filepath.Join(home, p)); string(got) != want {
+			t.Errorf("%s: %q", p, got)
+		}
+	}
+	if st, _ := os.Lstat(filepath.Join(home, ".zshrc")); st.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link to the profile became a file")
 	}
 }

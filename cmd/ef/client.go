@@ -24,6 +24,7 @@ type client struct {
 	login  *login // nil with a deploy token
 	http   *http.Client
 	err    io.Writer
+	live   *live
 	warned bool
 }
 
@@ -58,7 +59,7 @@ func (e *env) client() (*client, error) {
 	} else if os.Getenv("EDGEFORT_API") != "" && app != l.App {
 		return nil, fmt.Errorf("this login is for %s, but EDGEFORT_API is %s", l.App, app)
 	}
-	return &client{app: l.App, token: l.Access, login: l, http: appHTTP(), err: e.err}, nil
+	return &client{app: l.App, token: l.Access, login: l, http: appHTTP(), err: e.err, live: e.live}, nil
 }
 
 // get reads from the app; the raw answer is for --json.
@@ -72,6 +73,7 @@ func (c *client) get(ctx context.Context, p string, q url.Values, out any) ([]by
 // call sends one request and decodes the JSON answer. It tries again when the app is busy, except for a request that
 // would do its work twice (once).
 func (c *client) call(ctx context.Context, method, p string, in, out any, once ...bool) ([]byte, error) {
+	defer c.live.wait(func() string { return "Asking Edgefort" }, false)()
 	var body []byte
 	if in != nil {
 		body, _ = json.Marshal(in)

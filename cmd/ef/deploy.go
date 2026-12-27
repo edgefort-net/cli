@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -66,13 +67,16 @@ func deployRun(e *env, args []string, opts any) error {
 	if len(args) > 0 {
 		src = args[0]
 	}
+	if o.quiet {
+		e.live = nil
+	}
 	d := &deployer{env: e, quiet: o.quiet || e.json, files: &http.Client{CheckRedirect: stay}, merge: o.add || len(o.remove) > 0, remove: o.remove}
 	if t := strings.TrimSpace(os.Getenv("EDGEFORT_TOKEN")); t != "" {
 		app, err := appAddress()
 		if err != nil {
 			return err
 		}
-		d.client, d.base = &client{app: app, token: t, http: appHTTP(), err: e.err}, "/api/v1/pages/deploys"
+		d.client, d.base = &client{app: app, token: t, http: appHTTP(), err: e.err, live: e.live}, "/api/v1/pages/deploys"
 		var site struct{ Name string }
 		if _, err := d.client.get(e, "/api/v1/pages/site", nil, &site); err != nil {
 			return err
@@ -142,6 +146,7 @@ type deployer struct {
 	merge  bool // on top of the live version
 	remove []string
 	files  *http.Client // the uploads: no limit on the whole, see stallAfter
+	up     atomic.Int64 // bytes that went out, for the live line
 }
 
 func (d *deployer) say(format string, a ...any) {
@@ -163,6 +168,7 @@ func (d *deployer) collect(src string) ([]file, func(), error) {
 	if src == "" {
 		return []file{}, func() {}, nil
 	}
+	defer d.env.live.during("Reading " + src)()
 	files, hidden, done, err := collect(src)
 	if err != nil {
 		return nil, done, err
@@ -207,7 +213,17 @@ func (d *deployer) run(ctx context.Context, files []file) (*result, error) {
 	for i := range files {
 		byPath[files[i].Path] = &files[i]
 	}
-	var sent int64
+	var sent, toSend int64
+	for _, p := range created.Send {
+		if f := byPath[p]; f != nil {
+			toSend += f.Size
+		}
+	}
+	var gone atomic.Int64 // files
+	stop := d.env.live.wait(func() string {
+		return fmt.Sprintf("Sending %s of %s files, %s of %s", number(gone.Load()), number(int64(len(created.Send))), size(min(d.up.Load(), toSend)), size(toSend))
+	}, true)
+	defer stop()
 	for i := 0; i < len(created.Send); i += 200 {
 		batch := created.Send[i:min(i+200, len(created.Send))]
 		var urls struct {
@@ -239,7 +255,9 @@ func (d *deployer) run(ctx context.Context, files []file) (*result, error) {
 					}
 					if err := d.upload(ctx, f, u.URL, u.Headers); err != nil {
 						errs <- err
+						continue
 					}
+					gone.Add(1)
 				}
 			}()
 		}
@@ -259,6 +277,8 @@ func (d *deployer) run(ctx context.Context, files []file) (*result, error) {
 		}
 		d.say("  sent %d of %d changed %s", min(i+200, len(created.Send)), len(created.Send), plural(len(created.Send), "file", "files"))
 	}
+	stop()
+	defer d.env.live.during("Publishing")()
 	var pub struct {
 		URL   string `json:"url"`
 		State string `json:"state"`
@@ -335,8 +355,16 @@ func (d *deployer) upload(ctx context.Context, f *file, url string, headers map[
 		if err != nil {
 			return err
 		}
-		status, msg, err := d.put(ctx, rc, f.Size, url, headers)
+		before := counter{new(atomic.Int64)}
+		body := struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(rc, io.MultiWriter(before, counter{&d.up})), rc}
+		status, msg, err := d.put(ctx, body, f.Size, url, headers)
 		rc.Close()
+		if err != nil || status >= 300 {
+			d.up.Add(-before.n.Load()) // it goes again from its start
+		}
 		if err != nil {
 			last = err
 			continue

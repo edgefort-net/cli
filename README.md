@@ -25,7 +25,8 @@ Windows (PowerShell):
 irm https://edgefort.net/install.ps1 | iex
 ```
 
-Both put `ef`, a single binary, in `~/.edgefort/bin` after checking it against `SHA256SUMS`. You can also download
+Both put `ef`, a single binary, in `~/.edgefort/bin` after checking it against `SHA256SUMS`, and make it run as `ef` in
+every terminal. `ef uninstall` takes everything back. You can also download
 a binary from [Releases](../../releases), or build it with Go:
 `go install github.com/edgefort-net/cli/cmd/ef@latest`.
 

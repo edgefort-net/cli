@@ -10,6 +10,7 @@ $base = 'https://edgefort.net/cli'
 $dir = if ($env:EDGEFORT_INSTALL) { $env:EDGEFORT_INSTALL } else { Join-Path $HOME '.edgefort\bin' }
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'amd64' }
 $name = "edgefort-windows-$arch.exe"
+Write-Host "Downloading ef for Windows ($arch)..."
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('edgefort-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
@@ -47,4 +48,5 @@ if ($env:EDGEFORT_NO_PATH -ne '1') {
 $v = & (Join-Path $dir 'ef.exe') version
 Write-Host "$v installed: $(Join-Path $dir 'ef.exe')"
 if ($added) { Write-Host "$dir is now on your PATH; other open terminals see it after a restart." }
+if (-not $env:CI) { Write-Host 'Sign in with: ef login' }
 }

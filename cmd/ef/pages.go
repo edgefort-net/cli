@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -204,6 +205,9 @@ func pagesCreate(e *env, args []string, opts any) error {
 	if err != nil {
 		return err
 	}
+	if o.quiet {
+		e.live, c.live = nil, nil
+	}
 	d := &deployer{client: c, env: e, quiet: o.quiet || e.json, files: &http.Client{CheckRedirect: stay}}
 	files, done, err := d.collect(args[0])
 	defer done()
@@ -338,7 +342,7 @@ func pagesCat(e *env, args []string, opts any) error {
 		return errors.New("unexpected answer from the app: not one file")
 	}
 	f := &in.Files[0]
-	if out, ok := e.out.(*os.File); !ok || !terminal(out) {
+	if !e.term {
 		return c.download(e, f, e.out)
 	}
 	if f.Size > 10<<20 {
@@ -386,6 +390,10 @@ func pagesDownload(e *env, args []string, opts any) error {
 	if !e.json {
 		e.say("Saving %d %s (%s) to %s", len(in.Files), plural(len(in.Files), "file", "files"), size(total), dir)
 	}
+	var files, bytes atomic.Int64
+	defer e.live.wait(func() string {
+		return fmt.Sprintf("Saving %s of %s files, %s of %s", number(files.Load()), number(int64(len(in.Files))), size(min(bytes.Load(), total)), size(total))
+	}, true)()
 	for i := 0; i < len(in.Files); i += 200 {
 		var paths []string
 		for _, f := range in.Files[i:min(i+200, len(in.Files))] {
@@ -395,7 +403,7 @@ func pagesDownload(e *env, args []string, opts any) error {
 		if _, err := c.call(e, http.MethodPost, sitePath(args[0])+"/downloads", map[string]any{"version": in.Version, "paths": paths}, &got); err != nil {
 			return err
 		}
-		if err := c.saveAll(e, dir, paths, got.Files); err != nil {
+		if err := c.saveAll(e, dir, paths, got.Files, &files, &bytes); err != nil {
 			return err
 		}
 	}
@@ -407,8 +415,13 @@ func pagesDownload(e *env, args []string, opts any) error {
 	return nil
 }
 
+// counter counts the bytes that go through it.
+type counter struct{ n *atomic.Int64 }
+
+func (c counter) Write(p []byte) (int, error) { c.n.Add(int64(len(p))); return len(p), nil }
+
 // saveAll downloads some files into dir, several at a time; the first error counts.
-func (c *client) saveAll(ctx context.Context, dir string, asked []string, files []siteFile) error {
+func (c *client) saveAll(ctx context.Context, dir string, asked []string, files []siteFile, done, got *atomic.Int64) error {
 	if len(files) != len(asked) {
 		return errors.New("unexpected answer from the app: not the files that were asked for")
 	}
@@ -425,9 +438,10 @@ func (c *client) saveAll(ctx context.Context, dir string, asked []string, files 
 		wg.Go(func() {
 			for f := range jobs {
 				if ctx.Err() == nil {
-					if err := c.save(ctx, filepath.Join(dir, filepath.FromSlash(f.Path)), f); err != nil {
+					if err := c.save(ctx, filepath.Join(dir, filepath.FromSlash(f.Path)), f, got); err != nil {
 						cancel(err)
 					}
+					done.Add(1)
 				}
 			}
 		})
@@ -440,7 +454,7 @@ func (c *client) saveAll(ctx context.Context, dir string, asked []string, files 
 	return context.Cause(ctx)
 }
 
-func (c *client) save(ctx context.Context, to string, f *siteFile) error {
+func (c *client) save(ctx context.Context, to string, f *siteFile, got *atomic.Int64) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
@@ -448,7 +462,7 @@ func (c *client) save(ctx context.Context, to string, f *siteFile) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(c.download(ctx, f, out), out.Close()); err != nil {
+	if err := errors.Join(c.download(ctx, f, io.MultiWriter(out, counter{got})), out.Close()); err != nil {
 		_ = os.Remove(to)
 		return err
 	}
