@@ -94,7 +94,7 @@ Options:
 
 	{Name: "ai provider list", Short: "list the AI providers, and their place in auto routing", Run: read(from("/api/v1/ai/providers"), providerList)},
 	change{Path: "/api/v1/ai/providers", Send: providerSend, Fill: providerNew, With: providerSecret}.command("ai provider add", "<type> <name>", "add an AI provider", `
-The types are anthropic, openai, gemini, compatible (any API that speaks OpenAI's language), bedrock and demo.
+The types are anthropic, openai, gemini, compatible (any API that speaks OpenAI's language) and bedrock.
 
 ef asks for the provider's API key. In a script, send it through a pipe.
 

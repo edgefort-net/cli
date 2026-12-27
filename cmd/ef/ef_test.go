@@ -194,6 +194,11 @@ func TestTable(t *testing.T) {
 	if size(1536) != "2 KB" || size(5<<30) != "5.0 GB" || number(1234567) != "1,234,567" || lasted(3*time.Hour+62*time.Second) != "3h 1m" || lasted(50*time.Hour) != "2d 2h" {
 		t.Error(size(1536), number(1234567), lasted(3*time.Hour+62*time.Second))
 	}
+	b.Reset()
+	(&table{rows: [][]string{{"hook", "Webhook answered 404\n<!doctype html>\n  <p>no"}}}).write(&b, false)
+	if b.String() != "hook  Webhook answered 404 <!doctype html> <p>no\n" {
+		t.Errorf("a cell with line breaks: %q", b.String())
+	}
 }
 
 func TestMayText(t *testing.T) {

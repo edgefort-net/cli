@@ -46,6 +46,9 @@ func (t *table) write(w io.Writer, color bool) {
 	for _, r := range all {
 		for i, c := range r {
 			c = clean(c)
+			if strings.Contains(c, "\n") { // a row stays one line
+				c = strings.Join(strings.Fields(c), " ")
+			}
 			r[i] = c
 			if i == len(width) {
 				width = append(width, 0)

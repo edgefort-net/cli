@@ -346,6 +346,9 @@ func channelList(e *env, in *channels, _ []string) error {
 	t := &table{head: []string{"NAME", "KIND", "TO", "LAST ALERT", ""}}
 	for _, c := range in.Channels {
 		note := c.Error
+		if r := []rune(note); len(r) > 100 { // it can end in the page the address answered with
+			note = string(r[:100]) + "..."
+		}
 		if c.Held {
 			note = "held: the plan has room for fewer"
 		}

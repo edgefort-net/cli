@@ -197,7 +197,7 @@ var kinds = map[string]struct {
 // wordsOf are the choices for arguments whose choices would make the line too long.
 var wordsOf = map[string]string{
 	"kind": "email | slack | discord | teams | googlechat | webhook | telegram | pushover",
-	"type": "anthropic | openai | gemini | compatible | bedrock | demo",
+	"type": "anthropic | openai | gemini | compatible | bedrock",
 }
 
 // argValues are the choices for an argument by the name it has in the help; nil: there is nothing to say.
