@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs ef, the Edgefort command, which publishes sites on Edgefort Pages, into ~/.edgefort/bin.
+# Installs ef, the command line for Edgefort, into ~/.edgefort/bin.
 #   curl -fsSL https://edgefort.net/install.sh | sh
 # EDGEFORT_INSTALL sets another folder.
 set -eu
@@ -38,3 +38,9 @@ chmod +x "$tmp/edgefort"
 mv "$tmp/edgefort" "$dir/ef"
 ln -sf ef "$dir/edgefort" # its name before 0.3.0, for older pipelines
 echo "$("$dir/ef" version) installed: $dir/ef" >&2
+if [ -z "${CI:-}" ]; then
+  case ":$PATH:" in
+    *":$dir:"*) ;;
+    *) echo "To run it as ef, add this line to your shell's profile: export PATH=\"$dir:\$PATH\"" >&2 ;;
+  esac
+fi

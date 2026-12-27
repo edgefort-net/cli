@@ -1,5 +1,5 @@
-# Installs ef, the Edgefort command, which publishes sites on Edgefort Pages, into %USERPROFILE%\.edgefort\bin and
-# adds that folder to your PATH (in GitHub Actions, to GITHUB_PATH).
+# Installs ef, the command line for Edgefort, into %USERPROFILE%\.edgefort\bin and adds that folder to your PATH
+# (in GitHub Actions, to GITHUB_PATH).
 #   irm https://edgefort.net/install.ps1 | iex
 # $env:EDGEFORT_INSTALL sets another folder; $env:EDGEFORT_NO_PATH = "1" leaves PATH alone.
 & {  # a block of its own, so the preferences below do not stay in the caller's session
