@@ -22,7 +22,7 @@ var version = "dev" // set at build time from VERSION or the release tag
 
 const defaultApp = "https://app.edgefort.net"
 
-// command is one thing ef can do. Its name may have two words: "pages list".
+// command is one thing ef can do. Its name has up to three words: "pages domain add".
 type command struct {
 	Name, Args, Short string
 	Help              string // more lines for its own help: options and examples
@@ -41,6 +41,7 @@ type env struct {
 	color    bool
 	live     *live // what ef is waiting for, on a terminal
 	term     bool  // out is a terminal
+	asks     bool  // a person is there to answer
 }
 
 func (e *env) say(format string, a ...any) { fmt.Fprintln(e.err, clean(fmt.Sprintf(format, a...))) }
@@ -54,37 +55,43 @@ func (e errUsage) Error() string { return string(e) }
 
 func usagef(format string, a ...any) error { return errUsage(fmt.Sprintf(format, a...)) }
 
+// group is a part of the help. One with a Word is a module: the help shows it in one line, and "ef <word>" the rest.
 type group struct {
-	Title    string
-	Commands []command
+	Title, Word, About string
+	Commands           []command
 }
 
 // groups are the commands as the help lists them. It is a function, as the help is one of them.
 func groups() []group {
 	return []group{
-		{"Your account", accountCommands},
-		{"Pages", pagesCommands},
-		{"Monitor", monitorCommands},
-		{"Analytics", analyticsCommands},
-		{"AI Gateway", aiCommands},
+		{"Your account", "", "", accountCommands},
+		{"Pages", "pages", "your sites: their versions, files, domains, password and deploy tokens", pagesCommands},
+		{"Monitor", "monitor", "monitors, incidents, alert channels, status pages and maintenance", monitorCommands},
+		{"Analytics", "analytics", "the visitors of your sites and websites", analyticsCommands},
+		{"AI Gateway", "ai", "usage and requests, API keys, providers and auto routing", aiCommands},
+		{"Mail", "mail", "your mail, and the organization's mailboxes and domains", mailCommands},
+		{"Organization", "team", "members, invites, the AI assistant and data exports", teamCommands},
+		{"Support", "message", "your messages with Edgefort support", messageCommands},
 	}
 }
 
 func usage() string {
 	var b strings.Builder
-	b.WriteString("ef: work with Edgefort from a terminal.\n\nUsage: ef <command> [options]\n")
-	width := 0
+	b.WriteString("ef: work with Edgefort from a terminal.\n\nUsage: ef <command> [options]\n\n")
+	t, m := table{}, table{}
 	for _, g := range groups() {
 		for _, c := range g.Commands {
-			width = max(width, len(c.Name+" "+c.Args))
+			if g.Word == "" && !strings.Contains(c.Name, " ") || c.Name == "deploy" {
+				t.add("  "+strings.TrimSpace(c.Name+" "+c.Args), c.Short)
+			}
+		}
+		if g.Word != "" {
+			m.add("  "+g.Word, g.About)
 		}
 	}
-	for _, g := range groups() {
-		fmt.Fprintf(&b, "\n%s\n", g.Title)
-		for _, c := range g.Commands {
-			fmt.Fprintf(&b, "  %-*s  %s\n", width, strings.TrimSpace(c.Name+" "+c.Args), c.Short)
-		}
-	}
+	t.write(&b, false)
+	b.WriteString("\nEach of these has commands of its own; \"ef pages\" lists them\n")
+	m.write(&b, false)
 	b.WriteString(`
 Options for every command
   --json            print the answer as JSON
@@ -104,17 +111,37 @@ func (c command) usage() string {
 	return out
 }
 
-// find looks up a command by the first one or two words.
+// find looks up a command by its first words, up to three.
 func find(args []string) (command, []string, bool) {
-	for n := min(2, len(args)); n > 0; n-- {
-		name := strings.Join(args[:n], " ")
-		for _, g := range groups() {
-			if i := slices.IndexFunc(g.Commands, func(c command) bool { return c.Name == name }); i >= 0 {
-				return g.Commands[i], args[n:], true
+	for n := min(3, len(args)); n > 0; n-- {
+		for _, name := range alike(args[:n]) {
+			for _, g := range groups() {
+				if i := slices.IndexFunc(g.Commands, func(c command) bool { return c.Name == name }); i >= 0 {
+					return g.Commands[i], args[n:], true
+				}
 			}
 		}
 	}
 	return command{}, nil, false
+}
+
+var sameWords = [][]string{{"delete", "remove", "revoke", "rm"}, {"add", "create", "new"}, {"list", "ls"}, {"rename", "name"}}
+
+// alike is the name in these words, and with another word for the same: nobody has to know which of them ef uses.
+func alike(words []string) []string {
+	out := []string{strings.Join(words, " ")}
+	if len(words) < 2 {
+		return out
+	}
+	head, last := strings.Join(words[:len(words)-1], " "), words[len(words)-1]
+	for _, same := range sameWords {
+		if slices.Contains(same, last) {
+			for _, w := range same {
+				out = append(out, head+" "+w)
+			}
+		}
+	}
+	return out
 }
 
 func main() {
@@ -123,7 +150,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	e := &env{Context: ctx, out: os.Stdout, err: os.Stderr, in: os.Stdin, color: colorful(os.Stdout), term: terminal(os.Stdout), live: newLive(os.Stderr)}
+	e := &env{Context: ctx, out: os.Stdout, err: os.Stderr, in: os.Stdin, color: colorful(os.Stdout), term: terminal(os.Stdout), live: newLive(os.Stderr),
+		asks: terminal(os.Stdin) && terminal(os.Stderr)}
 	if e.live != nil {
 		e.err = e.live
 	}
@@ -182,6 +210,9 @@ func (e *env) main(args []string) int {
 			e.say("ef: stopped")
 			return 130
 		}
+		if err == errSaid {
+			return 1
+		}
 		e.say("ef: %s", err)
 		var wrong errUsage
 		if errors.As(err, &wrong) {
@@ -204,19 +235,30 @@ func (e *env) flags(c command) (*flag.FlagSet, any) {
 	return fl, c.Flags(fl)
 }
 
-// some answers a first word that is only the start of commands ("ef pages") or none at all.
+// some answers the first words of commands ("ef pages", "ef pages domain"), and words that are no command at all.
 func (e *env) some(args []string) int {
-	for _, g := range groups() {
-		if !slices.ContainsFunc(g.Commands, func(c command) bool { return strings.HasPrefix(c.Name, args[0]+" ") }) {
+	help := len(args) > 1 && slices.Contains([]string{"--help", "-h", "help"}, args[len(args)-1])
+	if help {
+		args = args[:len(args)-1]
+	}
+	for n := min(2, len(args)); n > 0; n-- {
+		head := strings.Join(args[:n], " ") + " "
+		t := table{}
+		for _, g := range groups() {
+			for _, c := range g.Commands {
+				if strings.HasPrefix(c.Name, head) || n == 1 && g.Word == args[0] {
+					t.add("ef "+strings.TrimSpace(c.Name+" "+c.Args), c.Short)
+				}
+			}
+		}
+		if len(t.rows) == 0 {
 			continue
 		}
-		if len(args) > 1 && args[1] != "--help" && args[1] != "-h" && args[1] != "help" {
-			e.say("ef: there is no command \"%s %s\"\n", args[0], args[1])
+		if len(args) == n {
+			t.write(e.out, false)
+			return 0
 		}
-		t := table{}
-		for _, c := range g.Commands {
-			t.add("ef "+strings.TrimSpace(c.Name+" "+c.Args), c.Short)
-		}
+		e.say("ef: there is no command \"%s\"\n", strings.Join(args[:n+1], " "))
 		t.write(e.err, false)
 		return 2
 	}

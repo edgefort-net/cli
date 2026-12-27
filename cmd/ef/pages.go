@@ -20,7 +20,7 @@ import (
 	"unicode/utf8"
 )
 
-var pagesCommands = []command{
+var pagesCommands = append([]command{
 	deployCommand,
 	{Name: "pages list", Short: "list your sites", Run: pagesList},
 	{Name: "pages show", Args: "<site>", Short: "show a site, its domains and its versions", Min: 1, Max: 1, Run: pagesShow},
@@ -62,7 +62,7 @@ The folder must be new or empty; without one, it gets the site's name.
 
 Options:
   --version ID    of an earlier version; "ef pages show" lists them`},
-}
+}, pagesSettings...)
 
 type filesOptions struct{ version, folder string }
 
@@ -136,11 +136,7 @@ func pagesShow(e *env, args []string, _ any) error {
 		Address  string
 		Password bool
 		Ends     *time.Time
-		Domains  []struct {
-			Domain, State, Text, Problem string
-			Main                         bool
-			Records                      []struct{ Type, Name, Value string }
-		}
+		Domains  []siteDomain
 		Versions []struct {
 			ID, By  string
 			Live    bool
@@ -174,16 +170,7 @@ func pagesShow(e *env, args []string, _ any) error {
 	if s.Why != "" {
 		e.print("\n%s", s.Why)
 	}
-	for _, d := range s.Domains {
-		e.print("\n%s: %s", d.Domain, strings.TrimSpace(d.Text+" "+d.Problem))
-		if len(d.Records) > 0 {
-			r := &table{head: []string{"TYPE", "NAME", "VALUE"}}
-			for _, x := range d.Records {
-				r.add(x.Type, x.Name, x.Value)
-			}
-			e.table(r)
-		}
-	}
+	e.domains(s.Domains)
 	if len(s.Versions) > 0 {
 		e.print("")
 		v := &table{head: []string{"VERSION", "PUBLISHED", "FILES", "SIZE", "BY", ""}}

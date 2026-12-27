@@ -37,6 +37,8 @@ Options:
   --profile NAME    keep this login under a name of its own, for a second organization`},
 	{Name: "logout", Short: "sign out on this computer, and disconnect it in Edgefort", Run: logoutRun},
 	{Name: "account", Short: "show your organization, what ef may do, and what is used of the plan", Run: accountRun},
+	change{Path: "/api/v1/profile/name"}.command("account rename", "<name>", "change your own name", ""),
+	{Name: "open", Args: "[page]", Short: "open Edgefort in the browser", Max: 1, Run: openRun, Help: openHelp()},
 	completionCommand,
 	{Name: "update", Short: "get the newest version of ef", Run: updateRun,
 		Help: `
@@ -481,19 +483,27 @@ type account struct {
 	Usage                                 []struct{ Module, What, Used, Limit string }
 }
 
-var modules = []struct{ key, name string }{{"pages", "Pages"}, {"monitor", "Monitor"}, {"analytics", "Analytics"}, {"ai", "AI Gateway"}}
+var modules = []struct{ key, name string }{{"pages", "Pages"}, {"monitor", "Monitor"}, {"analytics", "Analytics"}, {"ai", "AI Gateway"}, {"mail", "Mail"}, {"team", "Organization"}}
 
 func mayText(access map[string]string) string {
-	var read, write []string
+	var read, write, full []string
 	for _, m := range modules {
 		switch access[m.key] {
 		case "read":
 			read = append(read, m.name)
 		case "write":
 			write = append(write, m.name)
+		case "full":
+			full = append(full, m.name)
 		}
 	}
+	if len(full) == len(modules) {
+		return "do everything"
+	}
 	var out []string
+	if len(full) > 0 {
+		out = append(out, "do everything in "+list(full))
+	}
 	if len(write) > 0 {
 		out = append(out, "read and change "+list(write))
 	}
@@ -504,6 +514,49 @@ func mayText(access map[string]string) string {
 		return "not do anything yet"
 	}
 	return strings.Join(out, ", and ")
+}
+
+// openPages are the pages of the app by a short name. Some things are done only there: paying, passkeys, sessions, the
+// email address, and deleting the account.
+var openPages = []struct{ name, path, about string }{
+	{"home", "/", "the overview"}, {"pages", "/pages/", "your sites"}, {"monitor", "/monitor/", "your monitors"}, {"analytics", "/analytics/", "your visitors"},
+	{"ai", "/ai/", "the AI Gateway"}, {"mail", "/mail/", "mail"}, {"team", "/team", "the members"}, {"messages", "/messages/", "your messages with support"},
+	{"plan", "/plan", "the plan, payment and invoices"}, {"settings", "/settings", "passkeys, sessions, your email address, connected apps, and deleting your account"}}
+
+func openHelp() string {
+	var b strings.Builder
+	b.WriteString("\nPages:\n")
+	for _, p := range openPages {
+		fmt.Fprintf(&b, "  %-10s %s\n", p.name, p.about)
+	}
+	b.WriteString("\nOver SSH, ef prints the address instead.")
+	return b.String()
+}
+
+func openRun(e *env, args []string, _ any) error {
+	app, err := appAddress()
+	if err != nil {
+		return err
+	}
+	if l, err := readLogin(e.profile); err == nil && l != nil {
+		app = l.App
+	}
+	name := "home"
+	if len(args) > 0 {
+		name = args[0]
+	}
+	for _, p := range openPages {
+		if p.name != name {
+			continue
+		}
+		if !noBrowser() && !e.json && openBrowser(app+p.path) == nil {
+			e.say("Opening %s", app+p.path)
+			return nil
+		}
+		e.print("%s", app+p.path)
+		return nil
+	}
+	return usagef("there is no page %q; see ef open --help", name)
 }
 
 func list(s []string) string {

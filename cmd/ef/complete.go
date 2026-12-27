@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,9 +71,10 @@ func (e *env) complete(before []string, cur string) []choice {
 		return commandChoices(before, helping)
 	}
 	if helping {
-		return nil
+		return commandChoices(before, helping)
 	}
-	fl, _ := e.flags(c)
+	fl, opts := e.flags(c)
+	o, _ := opts.(*options)
 	var args []string
 	waiting := "" // the option whose value comes now
 	for i := 0; i < len(rest); i++ {
@@ -95,25 +97,28 @@ func (e *env) complete(before []string, cur string) []choice {
 		}
 	}
 	if waiting != "" {
-		return e.optionValues(c, waiting, args)
+		return e.optionValues(c, waiting, args, o)
 	}
+	var out []choice
 	if !strings.HasPrefix(cur, "-") {
-		if names := argName.FindAllStringSubmatch(c.Args, -1); len(args) < len(names) && len(args) != c.Max {
-			if out := e.argValues(names[len(args)][1], args); out != nil {
-				return out
+		if len(rest) == 0 { // "account rename" beside "account", "team invite resend" beside "team invite"
+			out = commandChoices(before, false)
+		}
+		if names := argNames(c.Args); len(names) > 0 && len(args) != c.Max {
+			if got := e.argValues(names[min(len(args), len(names)-1)], args, o); got != nil {
+				return append(out, got...)
 			}
 		}
 		if len(args) < c.Min {
-			return nil // something of the person's own, such as an address to check
+			return out // something of the person's own, such as an address to check
 		}
 	}
-	var out []choice
 	for _, m := range optionLine.FindAllStringSubmatch(c.Help+usage(), -1) {
 		given := slices.ContainsFunc(rest, func(w string) bool { return w == m[1] || strings.HasPrefix(w, m[1]+"=") })
 		if m[1] == "--kind" {
 			m[3] = "what kind of check"
 		}
-		if (!given || m[1] == "--remove") && !slices.ContainsFunc(out, func(c choice) bool { return c.Value == m[1] }) {
+		if (!given || m[1] == "--remove" || strings.HasSuffix(m[2], "...")) && !slices.ContainsFunc(out, func(c choice) bool { return c.Value == m[1] }) {
 			out = append(out, choice{m[1], about(m[3])})
 		}
 	}
@@ -132,25 +137,30 @@ func boolean(f *flag.Flag) bool {
 	return ok && b.IsBoolFlag()
 }
 
-// commandChoices are the first words, or the second ones after a first ("pages").
+// commandChoices are the words that can come next: the first ones, or those after "pages" or "pages domain".
 func commandChoices(before []string, helping bool) []choice {
-	if len(before) > 1 {
-		return nil
-	}
 	var out []choice
+	inside := map[string]bool{} // words that are no command themselves: they say which commands they hold
+	head := strings.Join(append(slices.Clone(before), ""), " ")
 	for _, g := range groups() {
 		for _, c := range g.Commands {
-			first, second, two := strings.Cut(c.Name, " ")
+			left, ok := strings.CutPrefix(c.Name, head)
+			if !ok {
+				continue
+			}
+			word, more, deeper := strings.Cut(left, " ")
+			more, _, _ = strings.Cut(more, " ")
+			i := slices.IndexFunc(out, func(c choice) bool { return c.Value == word })
 			switch {
-			case len(before) == 1 && two && first == before[0]:
-				out = append(out, choice{second, c.Short})
-			case len(before) == 1:
-			case !two:
-				out = append(out, choice{first, c.Short})
-			case out[len(out)-1].Value == first:
-				out[len(out)-1].About += ", " + second
-			default:
-				out = append(out, choice{first, g.Title + ": " + second})
+			case !deeper:
+				out = append(out, choice{word, c.Short})
+			case i < 0 && len(before) == 0:
+				out = append(out, choice{word, or(g.About, more)})
+			case i < 0:
+				inside[word] = true
+				out = append(out, choice{word, more})
+			case inside[word]:
+				out[i].About += ", " + more
 			}
 		}
 	}
@@ -160,36 +170,105 @@ func commandChoices(before []string, helping bool) []choice {
 	return out
 }
 
+// kinds are the things of the organization the Tab key can name: where the app lists them, the field that names one, and
+// those that say more about it.
+var kinds = map[string]struct {
+	what, path, list, name string
+	about                  []string
+}{
+	"site":        {"sites", "/api/v1/pages/sites", "sites", "name", []string{"url"}},
+	"monitor":     {"monitors", "/api/v1/monitors", "monitors", "name", []string{"state", "target"}},
+	"website":     {"websites", "/api/v1/analytics/sites", "sites", "name", []string{"url"}},
+	"channel":     {"channels", "/api/v1/monitor/channels", "channels", "name", []string{"kind", "to"}},
+	"status-page": {"status pages", "/api/v1/monitor/status-pages", "status_pages", "title", []string{"url"}},
+	"window":      {"maintenance windows", "/api/v1/monitor/maintenance", "maintenance", "name", []string{"when"}},
+	"incident":    {"incidents", "/api/v1/incidents", "incidents", "id", []string{"monitor", "cause"}},
+	"key":         {"API keys", "/api/v1/ai/keys", "keys", "name", []string{"state", "key"}},
+	"provider":    {"providers", "/api/v1/ai/providers", "providers", "name", []string{"type", "model"}},
+	"mail-domain": {"mail domains", "/api/v1/mail/domains", "domains", "domain", []string{"text"}},
+	"box":         {"mailboxes", "/api/v1/mail/mailboxes", "mailboxes", "address", []string{"name", "reader"}},
+	"member":      {"members", "/api/v1/team", "members", "email", []string{"name", "role"}},
+	"invite":      {"invites", "/api/v1/team", "invites", "email", []string{"role"}},
+	"message":     {"messages", "/api/v1/messages", "messages", "id", []string{"subject", "state"}},
+	"domain":      {"domains", "/api/v1/pages/sites/{}", "domains", "domain", []string{"text"}},
+	"token":       {"deploy tokens", "/api/v1/pages/sites/{}/tokens", "tokens", "name", []string{"by"}},
+}
+
+// wordsOf are the choices for arguments whose choices would make the line too long.
+var wordsOf = map[string]string{
+	"kind": "email | slack | discord | teams | googlechat | webhook | telegram | pushover",
+	"type": "anthropic | openai | gemini | compatible | bedrock | demo",
+}
+
 // argValues are the choices for an argument by the name it has in the help; nil: there is nothing to say.
-func (e *env) argValues(name string, args []string) []choice {
+func (e *env) argValues(name string, args []string, o *options) []choice {
 	switch name {
-	case "site":
-		return e.names("sites", "/api/v1/pages/sites")
-	case "monitor":
-		return e.names("monitors", "/api/v1/monitors")
-	case "website":
-		return e.names("websites", "/api/v1/analytics/sites")
 	case "version":
 		return e.versions(args)
 	case "folder":
 		return []choice{{askDirs, ""}}
-	case "folder | file.zip | file":
+	case "folder | file.zip | file", "path":
 		return []choice{{askFiles, ""}}
-	case "bash | fish | powershell | zsh":
-		return []choice{{"bash", ""}, {"fish", ""}, {"powershell", ""}, {"zsh", ""}}
+	case "page":
+		var out []choice
+		for _, p := range openPages {
+			out = append(out, choice{p.name, p.about})
+		}
+		return out
+	case "mail":
+		return e.mails(o)
+	case "alias":
+		return e.aliases(args)
 	}
-	return nil
+	if words := strings.Split(or(wordsOf[name], name), " | "); len(words) > 1 {
+		var out []choice
+		for _, w := range words {
+			out = append(out, choice{w, ""})
+		}
+		return out
+	}
+	k, ok := kinds[name]
+	if !ok {
+		return nil
+	}
+	keep := k.what
+	if strings.Contains(k.path, "{}") {
+		if len(args) == 0 {
+			return nil
+		}
+		keep, k.path = "", strings.Replace(k.path, "{}", url.PathEscape(bare("site", args[0])), 1)
+	}
+	var in map[string]any
+	if out := e.ask(keep, k.path, &in); out != nil {
+		return out
+	}
+	rows, _ := in[k.list].([]any)
+	out := []choice{}
+	for _, r := range rows {
+		row, _ := r.(map[string]any)
+		value, _ := row[k.name].(string)
+		var about []string
+		for _, f := range k.about {
+			if s, _ := row[f].(string); s != "" {
+				about = append(about, s)
+			}
+		}
+		text := strings.TrimPrefix(strings.Join(about, ", "), "https://")
+		if text == value {
+			text = ""
+		}
+		if value != "" && !slices.Contains(args, value) {
+			out = append(out, choice{value, text})
+		}
+	}
+	if len(out) == 0 && len(rows) == 0 {
+		return []choice{{say, "There are no " + k.what + " yet."}}
+	}
+	return out
 }
 
-func (e *env) optionValues(c command, option string, args []string) []choice {
-	switch option {
-	case "site":
-		return e.names("sites", "/api/v1/pages/sites")
-	case "version":
-		return e.versions(args)
-	case "record":
-		return []choice{{"A", ""}, {"AAAA", ""}, {"CNAME", ""}, {"MX", ""}, {"NS", ""}, {"TXT", ""}}
-	case "profile":
+func (e *env) optionValues(c command, option string, args []string, o *options) []choice {
+	if option == "profile" {
 		var out []choice
 		if p, err := loginFile(""); err == nil {
 			files, _ := filepath.Glob(filepath.Join(filepath.Dir(p), "*.json"))
@@ -201,8 +280,58 @@ func (e *env) optionValues(c command, option string, args []string) []choice {
 	}
 	var out []choice
 	for _, m := range optionLine.FindAllStringSubmatch(c.Help, -1) {
-		if m[1] == "--"+option && m[2] != "" && m[2] == strings.ToLower(m[2]) { // "--kind http": the value itself
-			out = append(out, choice{m[2], about(m[3])})
+		if m[1] != "--"+option || m[2] == "" {
+			continue
+		}
+		value := strings.TrimSuffix(m[2], "...")
+		switch {
+		case option == "version":
+			return e.versions(args)
+		case option == "record":
+			return []choice{{"A", ""}, {"AAAA", ""}, {"CNAME", ""}, {"MX", ""}, {"NS", ""}, {"TXT", ""}}
+		case option == "box" || option == "site":
+			return e.argValues(option, nil, nil)
+		case strings.Contains(value, "|"):
+			return e.argValues(strings.ReplaceAll(value, "|", " | "), nil, nil)
+		case value == strings.ToLower(value): // "--kind http": the value itself
+			out = append(out, choice{value, about(m[3])})
+		default:
+			return e.argValues(strings.ToLower(value), nil, nil)
+		}
+	}
+	return out
+}
+
+// mails are the conversations of the inbox, by what stands in them: nobody knows their ids.
+func (e *env) mails(o *options) []choice {
+	var in mailRows
+	if out := e.ask("", myBox(o)+"/folders/inbox", &in); out != nil {
+		return out
+	}
+	out := []choice{}
+	for _, m := range in.Mail {
+		out = append(out, choice{m.ID, m.Who + ": " + m.Subject})
+	}
+	if len(out) == 0 {
+		return []choice{{say, "The inbox is empty. \"ef mail list\" shows the ids of the other folders."}}
+	}
+	return out
+}
+
+func (e *env) aliases(args []string) []choice {
+	var in mailboxes
+	if len(args) == 0 {
+		return nil
+	}
+	if out := e.ask("mailboxes", "/api/v1/mail/mailboxes", &in); out != nil {
+		return out
+	}
+	out := []choice{}
+	for _, b := range in.Mailboxes {
+		if strings.EqualFold(b.Address, args[0]) {
+			for _, a := range b.Aliases {
+				out = append(out, choice{a, ""})
+			}
 		}
 	}
 	return out
@@ -230,31 +359,6 @@ func (e *env) versions(args []string) []choice {
 			text += ", live"
 		}
 		out = append(out, choice{v.ID, text})
-	}
-	return out
-}
-
-func (e *env) names(what, p string) []choice {
-	type row struct {
-		Name, URL, State, Target string
-	}
-	var in struct{ Sites, Monitors []row }
-	if out := e.ask(what, p, &in); out != nil {
-		return out
-	}
-	out := []choice{}
-	for _, r := range append(in.Sites, in.Monitors...) {
-		text := or(strings.TrimPrefix(r.URL, "https://"), r.Target)
-		if what == "monitors" {
-			text = strings.TrimSuffix(r.State+", "+text, ", ")
-		}
-		if text == r.Name {
-			text = ""
-		}
-		out = append(out, choice{r.Name, text})
-	}
-	if len(out) == 0 {
-		return []choice{{say, "There are no " + what + " yet."}}
 	}
 	return out
 }

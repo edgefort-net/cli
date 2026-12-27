@@ -8,18 +8,18 @@ import (
 	"strings"
 )
 
-var analyticsCommands = []command{
+var analyticsCommands = append([]command{
 	{Name: "analytics list", Short: "list the websites whose visitors are counted", Run: analyticsList},
 	{Name: "analytics stats", Args: "<website>", Short: "show a website's visitors, pages and sources", Min: 1, Max: 1, Run: analyticsStats,
 		Flags: func(fl *flag.FlagSet) any { return fl.Int("days", 30, "") },
 		Help: `
 Options:
   --days N   how far to look back, up to what your plan keeps; 30 when left out`},
-}
+}, analyticsMore...)
 
-var aiCommands = []command{
+var aiCommands = append([]command{
 	{Name: "ai usage", Short: "show the AI Gateway's requests, tokens and cost of the last 30 days", Run: aiUsage},
-}
+}, aiMore...)
 
 func analyticsList(e *env, _ []string, _ any) error {
 	c, err := e.client()
@@ -38,7 +38,7 @@ func analyticsList(e *env, _ []string, _ any) error {
 		return err
 	}
 	if len(in.Sites) == 0 {
-		e.say("No website is counted yet. Add one in Edgefort under Analytics; a Pages site is counted by itself.")
+		e.say("No website is counted yet. A Pages site is counted by itself; add another website: ef analytics add example.com")
 		return nil
 	}
 	t := &table{head: []string{"NAME", "KIND", "ADDRESS", ""}}

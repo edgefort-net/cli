@@ -2,61 +2,21 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
-var monitorCommands = []command{
+var monitorCommands = append([]command{
 	{Name: "monitor list", Short: "list your monitors and what is up or down", Run: monitorList},
 	{Name: "monitor show", Args: "<monitor>", Short: "show a monitor's checks and incidents", Min: 1, Max: 1, Run: monitorShow,
-		Flags: func(fl *flag.FlagSet) any { return fl.Int("hours", 24, "") },
-		Help: `
-Options:
-  --hours N   how far to look back, 1 to 720; 24 when left out`},
-	{Name: "monitor add", Args: "<what to check>", Short: "add a monitor", Min: 1, Max: 1, Run: monitorAdd,
-		Flags: func(fl *flag.FlagSet) any {
-			o := &monitorOptions{}
-			fl.StringVar(&o.kind, "kind", "http", "")
-			fl.StringVar(&o.name, "name", "", "")
-			fl.StringVar(&o.every, "every", "", "")
-			fl.StringVar(&o.grace, "grace", "", "")
-			fl.StringVar(&o.method, "method", "", "")
-			fl.StringVar(&o.status, "status", "", "")
-			fl.StringVar(&o.contains, "contains", "", "")
-			fl.StringVar(&o.without, "without", "", "")
-			fl.StringVar(&o.record, "record", "", "")
-			fl.StringVar(&o.expect, "expect", "", "")
-			return o
-		},
-		Help: `
-Alerts go by email to the team; other alert channels are set in Edgefort.
-
-Kinds:
-  --kind http        a website or an API (when left out)
-  --kind redirect    that every form of a site's address leads to the main one
-  --kind tcp         a port, as host:port
-  --kind dns         a DNS record of a host
-  --kind heartbeat   a scheduled job, by its name: the job calls an address when it is done
-
-Options:
-  --name NAME        what it is called; the checked host when left out
-  --every TIME       how often: 1m, 5m, 1h; for a heartbeat how often the job runs, up to 7d
-  --method METHOD    http: the request's method; GET when left out
-  --status CODES     http: the accepted status codes, such as 200-299 or 200,301
-  --contains TEXT    http: a text the page must have
-  --without TEXT     http: a text the page must not have
-  --record TYPE      dns: A, AAAA, CNAME, MX, NS or TXT; A when left out
-  --expect VALUE     dns: the value the record must have
-  --grace TIME       heartbeat: how late the job may be; 5m when left out
-
-Examples:
-  ef monitor add https://example.com
-  ef monitor add https://example.com/health --every 1m --contains ok
-  ef monitor add db.example.com:5432 --kind tcp
-  ef monitor add "Nightly backup" --kind heartbeat --every 1d --grace 1h`},
+		Flags: optionsOf(showHelp), Help: showHelp},
 	{Name: "monitor pause", Args: "<monitor>", Short: "stop its checks and alerts for now", Min: 1, Max: 1, Run: monitorSwitch("pause")},
 	{Name: "monitor resume", Args: "<monitor>", Short: "start its checks again", Min: 1, Max: 1, Run: monitorSwitch("resume")},
 	{Name: "monitor incidents", Args: "[monitor]", Short: "list incidents, the newest first", Max: 1, Run: monitorIncidents,
@@ -64,11 +24,12 @@ Examples:
 		Help: `
 Options:
   --limit N   how many, 1 to 100; 20 when left out`},
-}
+}, monitorMore...)
 
-type monitorOptions struct {
-	kind, name, every, grace, method, status, contains, without, record, expect string
-}
+const showHelp = `
+Options:
+  --hours N    how far to look back, 1 to 720; 24 when left out
+  --settings   show its settings too`
 
 type monitor struct {
 	ID, Name, Kind, Target, State, Why, Warning, Page string
@@ -118,6 +79,8 @@ func monitorShow(e *env, args []string, opts any) error {
 	var m struct {
 		monitor
 		Hours, Checks int
+		Settings      map[string]any
+		Ping          string     `json:"ping_url"`
 		Failed        int        `json:"checks_failed"`
 		AvgMs         int        `json:"average_ms"`
 		MaxMs         int        `json:"slowest_ms"`
@@ -130,7 +93,8 @@ func monitorShow(e *env, args []string, opts any) error {
 		}
 		Incidents []incident
 	}
-	raw, err := c.get(e, monitorPath(args[0]), url.Values{"hours": {strconv.Itoa(*opts.(*int))}}, &m)
+	o := opts.(*options)
+	raw, err := c.get(e, monitorPath(args[0]), url.Values{"hours": {or(o.get("hours"), "24")}}, &m)
 	if err != nil || e.answer(raw) {
 		return err
 	}
@@ -156,8 +120,13 @@ func monitorShow(e *env, args []string, opts any) error {
 	if m.DomainEnds != nil {
 		t.add("Domain", "until "+at(m.DomainEnds))
 	}
+	t.add("Alerts", or(settingText(m.Settings["channels"]), "nobody"))
 	t.add("Open", m.Page)
 	e.table(t)
+	if o.has("settings") {
+		e.print("")
+		e.settings(m.Settings, m.Ping)
+	}
 	e.print("\nThe last %d %s: %s %s, %s failed", m.Hours, plural(m.Hours, "hour", "hours"), number(int64(m.Checks)), plural(m.Checks, "check", "checks"), number(int64(m.Failed)))
 	if m.AvgMs > 0 {
 		e.print("Response time: %s ms on average, %s ms the slowest", number(int64(m.AvgMs)), number(int64(m.MaxMs)))
@@ -180,7 +149,7 @@ func monitorShow(e *env, args []string, opts any) error {
 func (e *env) incidents(in []incident, named bool) {
 	t := &table{head: []string{"BEGAN", "LASTED", "WHY"}}
 	if named {
-		t.head = []string{"BEGAN", "LASTED", "MONITOR", "WHY"}
+		t.head = []string{"BEGAN", "LASTED", "MONITOR", "INCIDENT", "WHY"}
 	}
 	for _, x := range in {
 		long := "open"
@@ -188,7 +157,7 @@ func (e *env) incidents(in []incident, named bool) {
 			long = lasted(x.Ended.Sub(*x.Started))
 		}
 		if named {
-			t.add(at(x.Started), long, x.Monitor, x.Cause)
+			t.add(at(x.Started), long, x.Monitor, x.ID, x.Cause)
 		} else {
 			t.add(at(x.Started), long, x.Cause)
 		}
@@ -196,82 +165,51 @@ func (e *env) incidents(in []incident, named bool) {
 	e.table(t)
 }
 
-func monitorAdd(e *env, args []string, opts any) error {
-	o, what := opts.(*monitorOptions), args[0]
-	in := map[string]any{"kind": o.kind}
-	set := func(name, v string) {
-		if v != "" {
-			in[name] = v
+// settings are listed by the options that change them.
+func (e *env) settings(in map[string]any, ping string) {
+	names := map[string]string{"header_names": "header", "auth_user": "login", "url": "address", "host": "address"}
+	for _, x := range strings.Fields(monitorSend) {
+		o := readSend(x)
+		names[o.field] = o.option
+	}
+	t := &table{}
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		name, v := or(names[k], strings.ReplaceAll(k, "_", "-")), settingText(in[k])
+		switch {
+		case k == "port" || k == "keyword_absent":
+			continue
+		case k == "host" && in["port"] != nil:
+			v = net.JoinHostPort(v, settingText(in["port"]))
+		case k == "keyword" && in["keyword_absent"] == true:
+			name = "without"
+		case k == "keyword":
+			name = "contains"
+		case strings.HasSuffix(k, "_seconds"):
+			n, _ := in[k].(float64)
+			v = every(int(n))
 		}
+		t.add("--"+name, or(v, "-"))
 	}
-	set("name", o.name)
-	switch o.kind {
-	case "http", "redirect":
-		in["url"] = what
-	case "tcp":
-		host, port, err := net.SplitHostPort(what)
-		n, bad := strconv.Atoi(port)
-		if err != nil || bad != nil {
-			return usagef("write the port too, as host:port, for example db.example.com:5432")
+	if ping != "" {
+		t.add("Ping address", ping)
+	}
+	e.table(t)
+}
+
+func settingText(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case bool:
+		return map[bool]string{true: "on", false: "off"}[v]
+	case []any:
+		var out []string
+		for _, x := range v {
+			out = append(out, settingText(x))
 		}
-		in["host"], in["port"] = host, n
-	case "dns":
-		in["host"] = what
-	case "heartbeat":
-		if o.name == "" {
-			in["name"] = what
-		}
-	default:
-		return usagef("--kind is http, redirect, tcp, dns or heartbeat, not %q", o.kind)
+		return strings.Join(out, ", ")
 	}
-	only := []struct{ kind, option, value string }{{"http", "method", o.method}, {"http", "status", o.status}, {"http", "contains", o.contains}, {"http", "without", o.without},
-		{"dns", "record", o.record}, {"dns", "expect", o.expect}, {"heartbeat", "grace", o.grace}}
-	for _, x := range only {
-		if x.value != "" && x.kind != o.kind {
-			return usagef("--%s is for --kind %s", x.option, x.kind)
-		}
-	}
-	if o.contains != "" && o.without != "" {
-		return usagef("a monitor looks for one text: use --contains or --without")
-	}
-	set("method", o.method)
-	set("status", o.status)
-	set("keyword", o.contains)
-	if o.without != "" {
-		in["keyword"], in["keyword_absent"] = o.without, true
-	}
-	set("record", o.record)
-	set("expect", o.expect)
-	for _, x := range []struct{ name, value string }{{"every_seconds", o.every}, {"grace_seconds", o.grace}} {
-		if x.value != "" {
-			n, err := seconds(x.value)
-			if err != nil {
-				return err
-			}
-			in[x.name] = n
-		}
-	}
-	c, err := e.client()
-	if err != nil {
-		return err
-	}
-	var m struct {
-		monitor
-		Ping string `json:"ping_url"`
-	}
-	raw, err := c.call(e, http.MethodPost, "/api/v1/monitors", in, &m, true)
-	if err != nil || e.answer(raw) {
-		return err
-	}
-	e.say("Added %s, every %s. Alerts go by email to the team.", m.Name, every(m.Every))
-	if m.Ping != "" {
-		e.say("It counts from the first ping. The job calls this address when it is done; keep it private:")
-		e.print("%s", m.Ping)
-		return nil
-	}
-	e.say("The first check runs within a minute.")
-	e.print("%s", m.Page)
-	return nil
+	return fmt.Sprint(v)
 }
 
 func monitorSwitch(action string) func(*env, []string, any) error {

@@ -116,6 +116,9 @@ func TestUsage(t *testing.T) {
 				if len(line) > 110 {
 					t.Errorf("%s --help has a long line: %s", c.Name, line)
 				}
+				if strings.HasPrefix(line, "  --") && !optionLine.MatchString(line) {
+					t.Errorf("%s --help has a line that makes no option: %s", c.Name, line)
+				}
 			}
 			if c.Flags == nil {
 				continue
@@ -134,9 +137,9 @@ func TestUsage(t *testing.T) {
 		code int
 		says string
 	}{
-		{"", 2, "Usage: ef <command>"}, {"help", 0, ""}, {"version", 0, ""}, {"nope", 2, `there is no command "nope"`}, {"pages", 2, "ef pages rollback <site> <version>"},
+		{"", 2, "Usage: ef <command>"}, {"help", 0, ""}, {"version", 0, ""}, {"nope", 2, `there is no command "nope"`}, {"pages", 0, ""},
 		{"pages nope", 2, `there is no command "pages nope"`}, {"pages show", 2, "something is missing: ef pages show <site>"}, {"pages show a b", 2, "one argument too many"},
-		{"pages list --nope", 2, "there is no option --nope"}, {"help pages", 2, "ef pages list"}, {"deploy", 2, "name what to publish"},
+		{"pages list --nope", 2, "there is no option --nope"}, {"help pages", 0, ""}, {"pages domain", 0, ""}, {"pages domain nope", 2, `there is no command "pages domain nope"`}, {"monitor nope --help", 2, `there is no command "monitor nope"`}, {"deploy", 2, "name what to publish"},
 		{"account --profile ../x", 2, "a profile's name"}, {"monitor add x --kind nope", 2, "--kind is"}, {"monitor add db --kind tcp", 2, "host:port"},
 		{"monitor add https://a.example --expect 1", 2, "--expect is for --kind dns"}, {"monitor add https://a.example --every soon", 2, "write it as 5m, 1h or 7d"},
 		{"monitor add https://a.example --contains a --without b", 2, "one text"},
@@ -532,6 +535,9 @@ func tab(t *testing.T, words ...string) string {
 	return strings.Join(got, " ")
 }
 
+// ownWords are arguments only the person knows.
+var ownWords = []string{"options", "what to check", "file", "name", "when", "title", "text", "to", "to...", "address", "email", "subject", "percent", "amount"}
+
 // TestCompleteKnowsAll: Tab reaches every command and every option, and each says what it is.
 func TestCompleteKnowsAll(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -554,7 +560,7 @@ func TestCompleteKnowsAll(t *testing.T) {
 				t.Errorf("%s: an option twice", c.Name)
 			}
 			for _, m := range argName.FindAllStringSubmatch(c.Args, -1) {
-				if m[1] != "options" && m[1] != "what to check" && m[1] != "file" && e.argValues(m[1], []string{"x"}) == nil {
+				if !slices.Contains(ownWords, m[1]) && e.argValues(strings.TrimSuffix(m[1], "..."), []string{"x"}, nil) == nil {
 					t.Errorf("%s: nothing for %s", c.Name, m[1])
 				}
 			}
@@ -588,7 +594,7 @@ func TestComplete(t *testing.T) {
 		{"account --profile |", "default"},
 		{"account --profile other |", "--json --help"},
 		{"pages show --profile other |", say + "Sign in to choose from your own: ef login --profile other"},
-		{"help pages |", "list show create rollback files cat download"},
+		{"help pages |", "list show create rollback files cat download rename password ends keep delete domain token"},
 		{"help pages show |", ""},
 		{"completion |", "bash fish powershell zsh"},
 	} {

@@ -1,7 +1,7 @@
 # ef
 
-`ef` is the command line for [Edgefort](https://edgefort.net): publish static sites, check what is up or down, and
-see visitors and AI usage from a terminal or a CI pipeline.
+`ef` is the command line for [Edgefort](https://edgefort.net): sites, monitors, visitors, the AI Gateway, mail and your
+team, from a terminal or a CI pipeline.
 
 ```console
 $ ef deploy ./dist --site my-shop
@@ -41,29 +41,38 @@ working.
 ef login
 ```
 
-Your browser opens and asks what `ef` may read or change, module by module. You can change that later, or disconnect
-it, in Edgefort under Settings, Connected apps. On a server without a browser, `ef login` prints an address and takes a
-code instead. `ef` can never delete a site or a monitor, pay for anything, or see API keys.
+Your browser opens and asks what `ef` may do, module by module: nothing, read, read and change, or full control, which
+includes deleting. You can change that later, or disconnect it, in Edgefort under Settings, Connected apps. On a server
+without a browser, `ef login` prints an address and takes a code instead. Paying, passkeys and deleting your account stay
+in the browser.
 
 ## Commands
 
 | Command | |
 |---|---|
 | `ef pages list`, `show`, `files`, `cat`, `download` | see your sites, their versions and files |
-| `ef pages create ./dist` | publish as a new site |
+| `ef pages create ./dist`, `delete my-shop` | publish as a new site; delete one |
 | `ef deploy ./dist --site my-shop` | publish a new version; only changed files are sent |
 | `ef deploy menu.html --add --site my-shop` | add or replace files and keep the others |
 | `ef pages rollback my-shop <version>` | make an earlier version live again |
+| `ef pages domain`, `token`, `password`, `ends`, `rename` | domains, deploy tokens, a password, an end date, the address |
 | `ef monitor list`, `show`, `incidents` | what is up or down, and what happened |
-| `ef monitor add https://example.com` | check a website, port, DNS record or scheduled job |
+| `ef monitor add https://example.com`, `edit`, `check`, `delete` | check a website, port, DNS record or scheduled job |
 | `ef monitor pause Shop`, `resume` | stop and start its checks |
-| `ef analytics list`, `stats my-shop` | visitors, pages and sources |
-| `ef ai usage` | the AI Gateway's requests, tokens and cost |
+| `ef monitor channel`, `status`, `maintenance`, `incident` | alert channels, status pages, planned maintenance, incident updates |
+| `ef analytics list`, `stats my-shop`, `add example.com` | visitors, pages and sources |
+| `ef ai usage`, `logs` | the AI Gateway's requests, tokens and cost |
+| `ef ai key`, `provider`, `route`, `cap` | API keys, AI providers, auto routing, the spend cap |
+| `ef mail list`, `read`, `send`, `reply`, `move` | your mail |
+| `ef mail box`, `alias`, `domain` | the organization's mailboxes and domains |
+| `ef team list`, `invite`, `role`, `remove`, `export` | the members of the organization, and its data |
+| `ef message send`, `list` | write to Edgefort support |
 | `ef account`, `ef logout` | your organization and plan; sign out |
 
-Every command has `--help`, and `--json` for scripts. `--profile NAME` keeps a second login, for another organization. Exit
-codes: `0` done, `1` refused or failed, `2` wrong usage. The whole guide is in the
-[docs](https://edgefort.net/docs/start/command-line).
+`ef pages`, `ef mail` and the others list their commands, and every command has `--help`. Before something is gone for
+good, `ef` asks you to type its name; `--yes` skips that in a script. `--json` prints the answer as JSON, and
+`--profile NAME` keeps a second login, for another organization. Exit codes: `0` done, `1` refused or failed, `2` wrong
+usage. The whole guide is in the [docs](https://edgefort.net/docs/start/command-line).
 
 `deploy` takes a folder, a `.zip` or a single file. It never publishes names that start with a dot (`.env`,
 `.git/`, `.npmrc`, ...; `.well-known/` is published), nor `__MACOSX/`, `Thumbs.db` and `desktop.ini`, and it
