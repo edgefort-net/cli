@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs ef, the command line for Edgefort, into ~/.edgefort/bin, and makes it run as "ef" in every terminal.
 #   curl -fsSL https://edgefort.net/install.sh | sh
-# EDGEFORT_INSTALL sets another folder; EDGEFORT_NO_PATH=1 leaves PATH alone. To remove it: ef uninstall
+# EDGEFORT_INSTALL sets another folder; EDGEFORT_NO_PATH=1 leaves PATH and your shell's profile alone. To remove it:
+# ef uninstall
 set -eu
 base="https://edgefort.net/cli"
 mark="# ef, the command line for Edgefort"
@@ -40,13 +41,26 @@ on_path() {
   if [ -n "${GITHUB_PATH:-}" ]; then echo "$dir" >> "$GITHUB_PATH"; return 0; fi
   if [ -n "${CI:-}" ]; then return 0; fi
   here="export PATH=\"$dir:\$PATH\""
-  case "${SHELL:-}" in
-    */zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
-    */bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
-    */fish) rc="$HOME/.config/fish/conf.d/edgefort.fish"; here="fish_add_path \"$dir\""; mkdir -p "${rc%/*}" ;;
-    *) rc="$HOME/.profile" ;;
+  if [ "$shell" = fish ]; then here="fish_add_path \"$dir\""; mkdir -p "${rc%/*}"; fi
+  add_line "$here"
+}
+
+# add_line puts a line at the end of the shell's profile, once
+add_line() {
+  if ! grep -qsF "$1" "$rc"; then printf '\n%s %s\n' "$1" "$mark" >> "$rc"; fi
+}
+
+# tab makes the Tab key show the commands: the script for it stands in a file, which the shell's profile loads
+tab() {
+  case "$shell" in
+    zsh|bash)
+      file="$HOME/.edgefort/completion.$shell"
+      mkdir -p "$HOME/.edgefort" && "$dir/ef" completion "$shell" > "$file"
+      add_line "[ ! -f \"$file\" ] || . \"$file\"" ;;
+    fish)
+      mkdir -p "$HOME/.config/fish/completions" && "$dir/ef" completion fish > "$HOME/.config/fish/completions/ef.fish" ;;
+    *) return 1 ;;
   esac
-  if ! grep -qsF "$here" "$rc"; then printf '\n%s %s\n' "$here" "$mark" >> "$rc"; fi
 }
 
 main() {
@@ -63,6 +77,14 @@ main() {
     *) fail "there is no build for $(uname -m)" ;;
   esac
   name="edgefort-$os-$arch"
+  shell="${SHELL:-}"
+  shell="${shell##*/}"
+  case "$shell" in
+    zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
+    fish) rc="$HOME/.config/fish/conf.d/edgefort.fish" ;;
+    *) rc="$HOME/.profile" ;;
+  esac
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   say "Downloading ef for $system ($arch)..."
@@ -108,6 +130,7 @@ main() {
     return 0
   fi
   say "Sign in with: ef login"
+  if tab; then say "In a new terminal, the Tab key after ef shows what it can do."; fi
 }
 
 main # the last line, so that half a download does nothing

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// installMark ends the line install.sh adds to a shell's profile (tools/build_preview.py).
+// installMark ends every line install.sh adds to a shell's profile (tools/build_preview.py).
 const installMark = "# ef, the command line for Edgefort"
 
 var self = os.Executable // replaced in the tests
@@ -39,7 +39,13 @@ func uninstallRun(e *env, _ []string, _ any) error {
 			left++
 		}
 	}
-	err = os.RemoveAll(logins)
+	err = errors.Join(os.RemoveAll(logins), os.RemoveAll(filepath.Join(home, ".edgefort", "cache")), os.RemoveAll(checkFile(home)))
+	// what makes the Tab key work
+	for _, p := range tabFiles(home) {
+		if raw, rerr := os.ReadFile(p); rerr == nil && strings.Contains(string(raw), installMark) {
+			err = errors.Join(err, os.Remove(p))
+		}
+	}
 
 	// the links to it: beside it under its old name, and in the folders of the PATH
 	dirs := append(filepath.SplitList(os.Getenv("PATH")), filepath.Dir(exe), filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"), "/usr/local/bin", "/opt/homebrew/bin")
@@ -92,7 +98,7 @@ func uninstallRun(e *env, _ []string, _ any) error {
 	return nil
 }
 
-// dropLine takes the installer's line out of a profile; everything else in it stays as it is.
+// dropLine takes the installer's lines out of a profile; everything else in it stays as it is.
 func dropLine(p string) error {
 	p, err := filepath.EvalSymlinks(p) // a profile may be a link to somebody's own collection
 	if errors.Is(err, fs.ErrNotExist) {

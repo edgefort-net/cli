@@ -137,6 +137,9 @@ func (e *env) main(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "__complete":
+		e.live, e.err = nil, io.Discard
+		return e.completeRun(slices.Clone(args[1:]))
 	case "version", "--version", "-v":
 		e.print("ef %s", version)
 		return 0
@@ -155,14 +158,7 @@ func (e *env) main(args []string) int {
 	if !ok {
 		return e.some(args)
 	}
-	fl := flag.NewFlagSet(c.Name, flag.ContinueOnError)
-	fl.SetOutput(io.Discard)
-	fl.BoolVar(&e.json, "json", false, "")
-	fl.StringVar(&e.profile, "profile", os.Getenv("EDGEFORT_PROFILE"), "")
-	var opts any
-	if c.Flags != nil {
-		opts = c.Flags(fl)
-	}
+	fl, opts := e.flags(c)
 	args, err := parse(fl, rest)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -178,6 +174,9 @@ func (e *env) main(args []string) int {
 	if e.json {
 		e.live = nil
 	}
+	if o, ok := opts.(*deployOptions); !ok || !o.quiet {
+		defer e.lookForNew(c.Name)()
+	}
 	if err := c.Run(e, args, opts); err != nil {
 		if errors.Is(e.Err(), context.Canceled) { // Ctrl-C
 			e.say("ef: stopped")
@@ -191,6 +190,18 @@ func (e *env) main(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// flags are the options of a command, with those every command has.
+func (e *env) flags(c command) (*flag.FlagSet, any) {
+	fl := flag.NewFlagSet(c.Name, flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	fl.BoolVar(&e.json, "json", false, "")
+	fl.StringVar(&e.profile, "profile", os.Getenv("EDGEFORT_PROFILE"), "")
+	if c.Flags == nil {
+		return fl, nil
+	}
+	return fl, c.Flags(fl)
 }
 
 // some answers a first word that is only the start of commands ("ef pages") or none at all.

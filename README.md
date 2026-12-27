@@ -26,7 +26,9 @@ irm https://edgefort.net/install.ps1 | iex
 ```
 
 Both put `ef`, a single binary, in `~/.edgefort/bin` after checking it against `SHA256SUMS`, and make it run as `ef` in
-every terminal. `ef uninstall` takes everything back. You can also download
+every terminal. In zsh, bash and fish the Tab key then shows the commands and your own sites and monitors
+(`ef completion --help` for PowerShell). `ef update` gets the newest version, and
+`ef uninstall` takes everything back. You can also download
 a binary from [Releases](../../releases), or build it with Go:
 `go install github.com/edgefort-net/cli/cmd/ef@latest`.
 

@@ -87,6 +87,9 @@ func (c *client) call(ctx context.Context, method, p string, in, out any, once .
 	if len(once) > 0 && once[0] {
 		tries = 1
 	}
+	if method != http.MethodGet && c.login != nil {
+		_ = os.RemoveAll(cacheDir(c.login)) // names may change
+	}
 	var last error
 	var after time.Duration
 	for try := 0; try < tries; try++ {

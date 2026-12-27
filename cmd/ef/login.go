@@ -37,6 +37,11 @@ Options:
   --profile NAME    keep this login under a name of its own, for a second organization`},
 	{Name: "logout", Short: "sign out on this computer, and disconnect it in Edgefort", Run: logoutRun},
 	{Name: "account", Short: "show your organization, what ef may do, and what is used of the plan", Run: accountRun},
+	completionCommand,
+	{Name: "update", Short: "get the newest version of ef", Run: updateRun,
+		Help: `
+Once a day, a command at a terminal also looks for a new version and tells you. It never does in a pipeline;
+EDGEFORT_NO_UPDATE_CHECK=1 turns it off everywhere.`},
 	{Name: "uninstall", Short: "remove ef from this computer, and disconnect its logins", Run: uninstallRun,
 		Help: "Your sites, monitors and everything else in Edgefort stay as they are."},
 	{Name: "version", Short: "print the version", Run: func(e *env, _ []string, _ any) error { e.print("ef %s", version); return nil }},
@@ -105,6 +110,7 @@ func readLogin(profile string) (*login, error) {
 
 // save writes the file whole or not at all, and only its owner can read it.
 func (l *login) save() error {
+	_ = os.RemoveAll(cacheDir(l)) // the names of another organization, maybe
 	dir := filepath.Dir(l.file)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -178,8 +184,9 @@ func (c *client) refresh(ctx context.Context) error {
 	}
 	if l.Access == c.token || time.Until(l.Expires) < time.Minute {
 		var t *tokens
+		// an exchange is not cut in half: the old token is good for two more minutes, and the new one would be lost
 		for try := range 3 {
-			if t, err = token(ctx, l.App, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {l.Refresh}}); err == nil && t.Error != "server_error" {
+			if t, err = token(context.WithoutCancel(ctx), l.App, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {l.Refresh}}); err == nil && t.Error != "server_error" {
 				break
 			}
 			if err := wait(ctx, time.Duration(1+2*try)*time.Second); err != nil {
@@ -455,6 +462,7 @@ func logoutRun(e *env, _ []string, _ any) error {
 		return err
 	}
 	gone := revoke(e, l)
+	_ = os.RemoveAll(cacheDir(l))
 	if err := os.Remove(l.file); err != nil {
 		return err
 	}

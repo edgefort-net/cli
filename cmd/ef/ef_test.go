@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -479,7 +481,10 @@ func TestUninstall(t *testing.T) {
 	if err := os.Symlink(filepath.Join(home, "dotfiles", "zshrc"), filepath.Join(home, ".zshrc")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(home, ".bashrc"), "export X=1\n")
+	write(t, filepath.Join(home, ".bashrc"), "export X=1\n\n[ ! -f \"c\" ] || . \"c\" "+installMark+"\n")
+	write(t, filepath.Join(home, ".edgefort", "completion.bash"), installMark+": what the Tab key shows.")
+	write(t, filepath.Join(home, ".edgefort", "cache", "default-sites.json"), "{}")
+	write(t, filepath.Join(home, ".config", "fish", "completions", "ef.fish"), installMark+": what the Tab key shows.")
 	write(t, filepath.Join(home, ".config", "fish", "conf.d", "edgefort.fish"), "\nfish_add_path \"x\" "+installMark+"\n")
 	defer func(f func() (string, error)) { self = f }(self)
 	self = func() (string, error) { return filepath.Join(local, "ef"), nil }
@@ -491,7 +496,7 @@ func TestUninstall(t *testing.T) {
 	if !strings.Contains(strings.Join(a.asked, "\n"), "revoke refresh-1") {
 		t.Error("the login stays connected")
 	}
-	for _, p := range []string{".edgefort", ".local/bin/ef", ".config/fish/conf.d/edgefort.fish"} {
+	for _, p := range []string{".edgefort", ".local/bin/ef", ".config/fish/conf.d/edgefort.fish", ".config/fish/completions/ef.fish"} {
 		if _, err := os.Lstat(filepath.Join(home, p)); err == nil {
 			t.Errorf("%s is still there", p)
 		}
@@ -503,5 +508,211 @@ func TestUninstall(t *testing.T) {
 	}
 	if st, _ := os.Lstat(filepath.Join(home, ".zshrc")); st.Mode()&os.ModeSymlink == 0 {
 		t.Error("the link to the profile became a file")
+	}
+}
+
+func tab(t *testing.T, words ...string) string {
+	t.Helper()
+	args := []string{"__complete"}
+	for _, w := range words {
+		args = append(args, "="+w)
+	}
+	code, out, says := ef(t, "", args...)
+	if code != 0 || says != "" {
+		t.Errorf("%q: %d %s", words, code, says)
+	}
+	var got []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		v, about, _ := strings.Cut(l, "\t")
+		if v == say {
+			v += about
+		}
+		got = append(got, v)
+	}
+	return strings.Join(got, " ")
+}
+
+// TestCompleteKnowsAll: Tab reaches every command and every option, and each says what it is.
+func TestCompleteKnowsAll(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	e := &env{Context: t.Context(), out: io.Discard, err: io.Discard}
+	for _, g := range groups() {
+		for _, c := range g.Commands {
+			w := strings.Fields(c.Name)
+			if !slices.ContainsFunc(e.complete(w[:len(w)-1], ""), func(x choice) bool { return x.Value == w[len(w)-1] && x.About != "" }) {
+				t.Errorf("Tab does not show %s", c.Name)
+			}
+			shown := e.complete(w, "-")
+			fl, _ := e.flags(c)
+			fl.VisitAll(func(f *flag.Flag) {
+				if !slices.ContainsFunc(shown, func(x choice) bool { return x.Value == "--"+f.Name && x.About != "" }) {
+					t.Errorf("Tab does not show --%s of %s", f.Name, c.Name)
+				}
+			})
+			if len(shown) != len(slices.CompactFunc(shown, func(a, b choice) bool { return a == b })) {
+				t.Errorf("%s: an option twice", c.Name)
+			}
+			for _, m := range argName.FindAllStringSubmatch(c.Args, -1) {
+				if m[1] != "options" && m[1] != "what to check" && m[1] != "file" && e.argValues(m[1], []string{"x"}) == nil {
+					t.Errorf("%s: nothing for %s", c.Name, m[1])
+				}
+			}
+		}
+	}
+}
+
+func TestComplete(t *testing.T) {
+	a := signedIn(t)
+	a.answers["GET /api/v1/pages/sites"] = map[string]any{"sites": []any{map[string]any{"name": "my-shop", "url": "https://my-shop.example"}, map[string]any{"name": "blog"}}}
+	a.answers["GET /api/v1/pages/sites/my-shop"] = map[string]any{"versions": []any{map[string]any{"id": "v2", "live": true}, map[string]any{"id": "v1"}}}
+	a.answers["GET /api/v1/monitors"] = map[string]any{"monitors": []any{map[string]any{"name": "Nightly\tbackup\n:files", "state": "up"}}}
+	a.answers["GET /api/v1/analytics/sites"] = map[string]any{"sites": []any{}}
+	for _, c := range []struct{ line, want string }{
+		{"pages rollback |", "my-shop blog"},
+		{"pages rollback my-shop |", "v2 v1"},
+		{"pages files my-shop --version |", "v2 v1"},
+		{"pages list |", "--json --profile --help"},
+		{"pages nothing |", ""},
+		{"nothing |", ""},
+		{"deploy |", askFiles},
+		{"deploy ./dist --site |", "my-shop blog"},
+		{"deploy ./dist --site my-shop --quiet --json |", "--add --remove --profile --help"},
+		{"pages download blog |", askDirs},
+		{"pages cat blog |", ""},
+		{"monitor add |", ""},
+		{"monitor add x --kind |", "http redirect tcp dns heartbeat"},
+		{"monitor show |", "Nightly backup :files"},
+		{"monitor pause -- |", "Nightly backup :files"},
+		{"analytics stats |", say + "There are no websites yet."},
+		{"account --profile |", "default"},
+		{"account --profile other |", "--json --help"},
+		{"pages show --profile other |", say + "Sign in to choose from your own: ef login --profile other"},
+		{"help pages |", "list show create rollback files cat download"},
+		{"help pages show |", ""},
+		{"completion |", "bash fish powershell zsh"},
+	} {
+		words := append(strings.Fields(strings.TrimSuffix(c.line, "|")), "")
+		if got := tab(t, words...); got != c.want {
+			t.Errorf("%s: %q, not %q", c.line, got, c.want)
+		}
+	}
+	// the names are asked once a minute, and again after a change
+	count := func() int { return strings.Count(strings.Join(a.asked, "\n")+"\n", "GET /api/v1/pages/sites\n") }
+	n := count()
+	if n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	a.answers["POST /api/v1/pages/sites/my-shop/rollback"] = map[string]any{"name": "my-shop"}
+	ef(t, "", "pages", "rollback", "my-shop", "v1")
+	tab(t, "pages", "show", "")
+	if tab(t, "pages", "show", ""); count() != n+1 {
+		t.Errorf("asked %d times after a change", count())
+	}
+	ef(t, "", "logout")
+	if got := tab(t, "pages", "show", ""); !strings.HasPrefix(got, say+"Sign in") {
+		t.Errorf("signed out: %q", got)
+	}
+}
+
+// TestUpdate: a newer version replaces the program and the Tab files; a wrong or broken download changes nothing.
+func TestUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the program in this test is a shell script")
+	}
+	program := "#!/bin/sh\nif [ $1 = completion ]; then echo 'new " + installMark + "'; else echo ef 1.2.10; fi\n"
+	name := "edgefort-" + runtime.GOOS + "-" + runtime.GOARCH
+	var z bytes.Buffer
+	g := gzip.NewWriter(&z)
+	fmt.Fprint(g, program)
+	g.Close()
+	files := map[string]string{"/VERSION": "1.2.10\n", "/SHA256SUMS": fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(program)), name), "/" + name + ".gz": z.String()}
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/VERSION" {
+			asked++
+		}
+		if body, ok := files[r.URL.Path]; ok {
+			fmt.Fprint(w, body)
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	defer func(d, v string, f func() (string, error)) { downloads, version, self = d, v, f }(downloads, version, self)
+	downloads, version = srv.URL, "1.2.9"
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CI", "")
+	exe, link, zsh := filepath.Join(home, "bin", "ef"), filepath.Join(home, "ef"), filepath.Join(home, ".edgefort", "completion.zsh")
+	write(t, exe, "old")
+	write(t, zsh, installMark+": old")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	self = func() (string, error) { return link, nil }
+
+	// a person at a terminal hears of it, once a day
+	hear := func() string {
+		var b bytes.Buffer
+		l := &live{w: &b}
+		if code := (&env{Context: t.Context(), out: io.Discard, err: l, live: l, in: strings.NewReader("")}).main([]string{"version", "--profile", "x"}); code != 0 {
+			t.Fatal(code, b.String())
+		}
+		e := &env{Context: t.Context(), out: io.Discard, err: l, live: l}
+		e.lookForNew("account")()
+		return b.String()
+	}
+	if got := hear(); !strings.Contains(got, "ef 1.2.10 is out, you have 1.2.9. Get it with: ef update") {
+		t.Errorf("%q", got)
+	}
+	if got := hear(); got != "" || asked != 1 {
+		t.Errorf("again at once: %q, asked %d times", got, asked)
+	}
+
+	kept := func(what string) {
+		t.Helper()
+		if raw, _ := os.ReadFile(exe); string(raw) != "old" {
+			t.Errorf("%s: the program changed", what)
+		}
+		if all, _ := os.ReadDir(filepath.Dir(exe)); len(all) != 1 {
+			t.Errorf("%s: something was left behind", what)
+		}
+	}
+	good := files["/SHA256SUMS"]
+	files["/SHA256SUMS"] = strings.Repeat("0", 64) + "  " + name + "\n"
+	if code, _, says := ef(t, "", "update"); code != 1 || !strings.Contains(says, "does not match its checksum") {
+		t.Error(code, says)
+	}
+	kept("a wrong checksum")
+	files["/SHA256SUMS"], files["/VERSION"] = good, "1.3.0"
+	if code, _, says := ef(t, "", "update"); code != 1 || !strings.Contains(says, "does not run on this computer") {
+		t.Error(code, says)
+	}
+	kept("another version")
+	files["/VERSION"] = "1.2.10"
+	if code, _, says := ef(t, "", "update"); code != 0 || says != "ef is updated from 1.2.9 to 1.2.10.\n" {
+		t.Error(code, says)
+	}
+	if raw, _ := os.ReadFile(exe); string(raw) != program {
+		t.Error("the program is the old one")
+	}
+	if raw, _ := os.ReadFile(zsh); !strings.HasPrefix(string(raw), "new ") {
+		t.Errorf("the Tab file is the old one: %s", raw)
+	}
+	if st, _ := os.Lstat(link); st.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link became a file")
+	}
+	version = "1.2.10"
+	if code, _, says := ef(t, "", "update"); code != 0 || says != "ef 1.2.10 is the newest version.\n" {
+		t.Error(code, says)
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.10.0", "0.9.9", true}, {"0.4.2", "0.4.2", false}, {"0.4.1", "0.4.2", false}, {"1.0.0", "dev", false}, {"<html>", "0.4.2", false}, {"0.4.3-rc1", "0.4.2", false}} {
+		if newer(c.a, c.b) != c.want {
+			t.Errorf("newer(%s, %s)", c.a, c.b)
+		}
 	}
 }
