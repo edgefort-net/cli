@@ -1,6 +1,6 @@
-# edgefort
+# ef
 
-The command line for [Edgefort](https://edgefort.net). It publishes a static site on
+`ef` is the command line for [Edgefort](https://edgefort.net). It publishes a static site on
 [Edgefort Pages](https://edgefort.net/pages) from a terminal or a CI pipeline: it sends only the files that
 changed, and the old version stays live until the new one is complete.
 
@@ -18,9 +18,12 @@ Windows (PowerShell):
 irm https://edgefort.net/install.ps1 | iex
 ```
 
-Both put a single binary in `~/.edgefort/bin` after checking it against `SHA256SUMS`. You can also download
+Both put `ef`, a single binary, in `~/.edgefort/bin` after checking it against `SHA256SUMS`. You can also download
 a binary from [Releases](../../releases), or build it with Go:
-`go install github.com/edgefort-net/cli/cmd/edgefort@latest`.
+`go install github.com/edgefort-net/cli/cmd/ef@latest`.
+
+Before 0.3.0 the command was named `edgefort`; the installers keep that name as well, so older pipelines go on
+working.
 
 ## Publish
 
@@ -29,7 +32,7 @@ site and nothing else.
 
 ```sh
 export EDGEFORT_TOKEN=efp_...
-edgefort deploy ./dist
+ef deploy ./dist
 ```
 
 `deploy` takes a folder, a `.zip` or a single file. It never publishes names that start with a dot (`.env`,
@@ -53,7 +56,7 @@ pages:
   script:
     - apk add --no-cache curl
     - curl -fsSL https://edgefort.net/install.sh | sh
-    - ~/.edgefort/bin/edgefort deploy public
+    - ~/.edgefort/bin/ef deploy public
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 ```
@@ -66,7 +69,7 @@ Add `EDGEFORT_TOKEN` as a masked CI/CD variable.
 - name: Publish on Edgefort
   run: |
     curl -fsSL https://edgefort.net/install.sh | sh
-    ~/.edgefort/bin/edgefort deploy dist
+    ~/.edgefort/bin/ef deploy dist
   env:
     EDGEFORT_TOKEN: ${{ secrets.EDGEFORT_TOKEN }}
 ```

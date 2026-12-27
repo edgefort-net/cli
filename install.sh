@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the edgefort command, which publishes sites on Edgefort Pages, into ~/.edgefort/bin.
+# Installs ef, the Edgefort command, which publishes sites on Edgefort Pages, into ~/.edgefort/bin.
 #   curl -fsSL https://edgefort.net/install.sh | sh
 # EDGEFORT_INSTALL sets another folder.
 set -eu
@@ -8,12 +8,12 @@ dir="${EDGEFORT_INSTALL:-$HOME/.edgefort/bin}"
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$os" in
   linux|darwin) ;;
-  *) echo "edgefort: this installer runs on Linux and macOS. On Windows, in PowerShell: irm https://edgefort.net/install.ps1 | iex" >&2; exit 1 ;;
+  *) echo "ef: this installer runs on Linux and macOS. On Windows, in PowerShell: irm https://edgefort.net/install.ps1 | iex" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
-  *) echo "edgefort: there is no build for $(uname -m)" >&2; exit 1 ;;
+  *) echo "ef: there is no build for $(uname -m)" >&2; exit 1 ;;
 esac
 name="edgefort-$os-$arch"
 tmp=$(mktemp -d)
@@ -30,10 +30,11 @@ else
   got=$(shasum -a 256 "$tmp/edgefort" | cut -d' ' -f1)
 fi
 if [ -z "$want" ] || [ "$want" != "$got" ]; then
-  echo "edgefort: the download does not match its checksum, nothing was installed" >&2
+  echo "ef: the download does not match its checksum, nothing was installed" >&2
   exit 1
 fi
 mkdir -p "$dir"
 chmod +x "$tmp/edgefort"
-mv "$tmp/edgefort" "$dir/edgefort"
-echo "$("$dir/edgefort" version) installed: $dir/edgefort" >&2
+mv "$tmp/edgefort" "$dir/ef"
+ln -sf ef "$dir/edgefort" # its name before 0.3.0, for older pipelines
+echo "$("$dir/ef" version) installed: $dir/ef" >&2

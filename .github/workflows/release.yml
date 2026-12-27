@@ -30,7 +30,7 @@ jobs:
             os="${t%/*}"; arch="${t#*/}"; name="edgefort-$os-$arch"
             if [ "$os" = windows ]; then name="$name.exe"; fi
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
-              -ldflags "-s -w -buildid= -X main.version=$v" -o "dist/$name" ./cmd/edgefort
+              -ldflags "-s -w -buildid= -X main.version=$v" -o "dist/$name" ./cmd/ef
           done
           cd dist && sha256sum edgefort-* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -40,4 +40,4 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "edgefort $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "ef $GITHUB_REF_NAME" --generate-notes --verify-tag

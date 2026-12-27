@@ -1,4 +1,4 @@
-# Installs the edgefort command, which publishes sites on Edgefort Pages, into %USERPROFILE%\.edgefort\bin and
+# Installs ef, the Edgefort command, which publishes sites on Edgefort Pages, into %USERPROFILE%\.edgefort\bin and
 # adds that folder to your PATH (in GitHub Actions, to GITHUB_PATH).
 #   irm https://edgefort.net/install.ps1 | iex
 # $env:EDGEFORT_INSTALL sets another folder; $env:EDGEFORT_NO_PATH = "1" leaves PATH alone.
@@ -13,7 +13,7 @@ $name = "edgefort-windows-$arch.exe"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('edgefort-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-  $exe = Join-Path $tmp 'edgefort.exe'
+  $exe = Join-Path $tmp 'ef.exe'
   Invoke-WebRequest -UseBasicParsing -Uri "$base/$name" -OutFile $exe
   $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS").Content
   if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
@@ -22,9 +22,11 @@ try {
     if ($line -match ('^([0-9a-f]{64})\s+' + [regex]::Escape($name) + '\s*$')) { $want = $Matches[1] }
   }
   $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
-  if (-not $want -or $want -ne $got) { throw 'edgefort: the download does not match its checksum, nothing was installed' }
+  if (-not $want -or $want -ne $got) { throw 'ef: the download does not match its checksum, nothing was installed' }
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  Move-Item -Force -LiteralPath $exe -Destination (Join-Path $dir 'edgefort.exe')
+  Move-Item -Force -LiteralPath $exe -Destination (Join-Path $dir 'ef.exe')
+  # its name before 0.3.0, for older pipelines
+  Copy-Item -Force -LiteralPath (Join-Path $dir 'ef.exe') -Destination (Join-Path $dir 'edgefort.exe')
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
 }
@@ -42,7 +44,7 @@ if ($env:EDGEFORT_NO_PATH -ne '1') {
   }
   if (-not (($env:Path -split ';') -contains $dir)) { $env:Path = $env:Path.TrimEnd(';') + ';' + $dir }
 }
-$v = & (Join-Path $dir 'edgefort.exe') version
-Write-Host "$v installed: $(Join-Path $dir 'edgefort.exe')"
+$v = & (Join-Path $dir 'ef.exe') version
+Write-Host "$v installed: $(Join-Path $dir 'ef.exe')"
 if ($added) { Write-Host "$dir is now on your PATH; other open terminals see it after a restart." }
 }

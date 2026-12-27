@@ -1,7 +1,7 @@
-// Command edgefort publishes a folder, a .zip or a file to an Edgefort Pages site from a terminal or a CI job
+// Command ef publishes a folder, a .zip or a file to an Edgefort Pages site from a terminal or a CI job
 // (docs/pages.md, "From a script"). It reads the deploy token from EDGEFORT_TOKEN; the token names the site.
 //
-//	edgefort deploy ./dist
+//	ef deploy ./dist
 package main
 
 import (
@@ -38,8 +38,8 @@ var version = "dev" // set at build time from VERSION or the release tag
 const usage = `Edgefort: publish a site on Edgefort Pages.
 
 Usage:
-  edgefort deploy <folder | file.zip | file>   publish it
-  edgefort version
+  ef deploy <folder | file.zip | file>   publish it
+  ef version
 
 Options for deploy:
   --site NAME   stop unless the token publishes this site
@@ -67,11 +67,11 @@ func main() {
 	case "deploy":
 		os.Exit(deployCmd(ctx, os.Args[2:]))
 	case "version", "--version", "-v":
-		fmt.Println("edgefort " + version)
+		fmt.Println("ef " + version)
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "edgefort: unknown command %q\n\n%s", os.Args[1], usage)
+		fmt.Fprintf(os.Stderr, "ef: unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
 }
@@ -97,17 +97,17 @@ func deployCmd(ctx context.Context, args []string) int {
 		}
 	}
 	if len(rest) > 1 {
-		fmt.Fprintln(os.Stderr, "edgefort: deploy takes one folder, .zip or file")
+		fmt.Fprintln(os.Stderr, "ef: deploy takes one folder, .zip or file")
 		return 2
 	}
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "edgefort: name what to publish, for example: edgefort deploy ./dist")
+		fmt.Fprintln(os.Stderr, "ef: name what to publish, for example: ef deploy ./dist")
 		return 2
 	}
 	src := rest[0]
 	token := strings.TrimSpace(os.Getenv("EDGEFORT_TOKEN"))
 	if token == "" {
-		fmt.Fprintln(os.Stderr, "edgefort: set EDGEFORT_TOKEN to the site's deploy token (create one on the site's page in Edgefort)")
+		fmt.Fprintln(os.Stderr, "ef: set EDGEFORT_TOKEN to the site's deploy token (create one on the site's page in Edgefort)")
 		return 2
 	}
 	api := strings.TrimSuffix(os.Getenv("EDGEFORT_API"), "/")
@@ -115,7 +115,7 @@ func deployCmd(ctx context.Context, args []string) int {
 		api = "https://app.edgefort.net"
 	}
 	if err := secureURL(api); err != nil {
-		fmt.Fprintln(os.Stderr, "edgefort: EDGEFORT_API "+err.Error())
+		fmt.Fprintln(os.Stderr, "ef: EDGEFORT_API "+err.Error())
 		return 2
 	}
 	// no redirects: the token goes only where it was meant to
@@ -124,7 +124,7 @@ func deployCmd(ctx context.Context, args []string) int {
 		files: &http.Client{CheckRedirect: stay}}
 	res, err := d.run(ctx, src, *site)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "edgefort: "+err.Error())
+		fmt.Fprintln(os.Stderr, "ef: "+err.Error())
 		return 1
 	}
 	switch {
@@ -329,7 +329,7 @@ func (d *deployer) call(ctx context.Context, method, p string, in, out any) erro
 		}
 		if exp := resp.Header.Get("Edgefort-Token-Expires"); exp != "" && !d.warned {
 			d.warned = true
-			fmt.Fprintf(os.Stderr, "edgefort: warning: this deploy token expires on %s; create a new one on the site's page\n", exp[:min(10, len(exp))])
+			fmt.Fprintf(os.Stderr, "ef: warning: this deploy token expires on %s; create a new one on the site's page\n", exp[:min(10, len(exp))])
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadGateway ||
 			resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
