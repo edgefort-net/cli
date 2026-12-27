@@ -41,8 +41,9 @@ working.
 ef login
 ```
 
-Your browser opens and asks what `ef` may do, module by module: nothing, read, read and change, or full control, which
-includes deleting. You can change that later, or disconnect it, in Edgefort under Settings, Connected apps. On a server
+Your browser opens and you choose Connect. `ef` can then do everything you can, deleting included. On the same page you can
+give it less, module by module, or turn deleting off. You can change that later, or disconnect it, in Edgefort under
+Settings, Connected apps. On a server
 without a browser, `ef login` prints an address and takes a code instead. Paying, passkeys and deleting your account stay
 in the browser.
 

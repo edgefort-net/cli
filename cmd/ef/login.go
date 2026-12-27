@@ -294,7 +294,7 @@ func loginRun(e *env, _ []string, opts any) error {
 	if _, err := c.get(e, "/api/v1/account", nil, &acc); err != nil {
 		return fmt.Errorf("you are signed in, but your account could not be read: %w", err)
 	}
-	e.say("Signed in to %s as %s. ef may %s.", acc.Organization, acc.Email, mayText(acc.Access))
+	e.say("Signed in to %s as %s. ef may %s.", acc.Organization, acc.Email, acc.may())
 	e.say("Change that or disconnect it here: %s", acc.AccessPage)
 	return nil
 }
@@ -479,16 +479,17 @@ type account struct {
 	Name, Email, Role, Organization, Plan string
 	Suspended                             bool
 	Access                                map[string]string
+	NoDelete                              bool   `json:"no_delete"`
 	AccessPage                            string `json:"access_page"`
 	Usage                                 []struct{ Module, What, Used, Limit string }
 }
 
 var modules = []struct{ key, name string }{{"pages", "Pages"}, {"monitor", "Monitor"}, {"analytics", "Analytics"}, {"ai", "AI Gateway"}, {"mail", "Mail"}, {"team", "Organization"}}
 
-func mayText(access map[string]string) string {
+func (a *account) may() string {
 	var read, write, full []string
 	for _, m := range modules {
-		switch access[m.key] {
+		switch a.Access[m.key] {
 		case "read":
 			read = append(read, m.name)
 		case "write":
@@ -498,6 +499,9 @@ func mayText(access map[string]string) string {
 		}
 	}
 	if len(full) == len(modules) {
+		if a.NoDelete {
+			return "do everything but delete"
+		}
 		return "do everything"
 	}
 	var out []string
@@ -512,6 +516,9 @@ func mayText(access map[string]string) string {
 	}
 	if len(out) == 0 {
 		return "not do anything yet"
+	}
+	if a.NoDelete && len(full)+len(write) > 0 {
+		out = append(out, "not delete anything")
 	}
 	return strings.Join(out, ", and ")
 }
@@ -581,7 +588,7 @@ func accountRun(e *env, _ []string, _ any) error {
 	if a.Suspended {
 		e.print("The organization is suspended: its services are stopped.")
 	}
-	e.print("ef may %s.\nChange that here: %s\n", mayText(a.Access), a.AccessPage)
+	e.print("ef may %s.\nChange that here: %s\n", a.may(), a.AccessPage)
 	t := &table{head: []string{"MODULE", "WHAT", "USED", "LIMIT"}}
 	for _, u := range a.Usage {
 		name := u.Module

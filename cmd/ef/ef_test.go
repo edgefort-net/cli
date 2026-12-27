@@ -196,6 +196,20 @@ func TestTable(t *testing.T) {
 	}
 }
 
+func TestMayText(t *testing.T) {
+	all := map[string]string{"pages": "full", "monitor": "full", "analytics": "full", "ai": "full", "mail": "full", "team": "full"}
+	for want, a := range map[string]account{
+		"do everything":            {Access: all},
+		"do everything but delete": {Access: all, NoDelete: true},
+		"do everything in Pages, and read Monitor, and not delete anything": {Access: map[string]string{"pages": "full", "monitor": "read"}, NoDelete: true},
+		"read Monitor": {Access: map[string]string{"monitor": "read"}, NoDelete: true},
+	} {
+		if got := a.may(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
 // TestLogin: the browser answers to this computer, and only the right answer counts.
 func TestLogin(t *testing.T) {
 	a := signedIn(t)
